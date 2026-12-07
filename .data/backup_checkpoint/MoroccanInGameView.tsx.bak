@@ -1,0 +1,641 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Crown,
+  Settings as SettingsIcon,
+  MessageSquare,
+  Mic,
+  RotateCw,
+  RotateCcw,
+  Share2,
+  AlertCircle,
+  Clock,
+} from 'lucide-react';
+import {
+  GameRoomState,
+  LegalMove,
+  PlayerColor,
+  createInitialGameState,
+} from '../shared/parchisiEngine';
+import { MoroccanBoard, AnimatingPawnState } from './MoroccanBoard';
+import { EmojiReactionBar, EmojiReactionEvent } from './EmojiReactionBar';
+import { VoiceChatBar, RoomVoiceChatController } from './VoiceChatBar';
+
+export interface MoroccanInGameViewProps {
+  roomState: GameRoomState | null;
+  legalMoves: LegalMove[];
+  myColors: PlayerColor[];
+  playerId: string;
+  playerName: string;
+  playerAvatar: string;
+  isMyTurn: boolean;
+  activeColor: PlayerColor;
+  remainingSeconds: number;
+  currentBoardRotation: number;
+  manualRotationOffset?: number;
+  onRotateBoard?: () => void;
+  onResetBoardRotation?: () => void;
+  myPrimaryColor: PlayerColor;
+  themeMode?: 'classic' | 'heritage' | 'reference';
+  animatingPawns: AnimatingPawnState[];
+  pawnSize?: 'small' | 'normal' | 'large';
+  isRollingAnim: boolean;
+  onSelectPawnMove: (color: PlayerColor, pawnIndex: number, targetCell?: number) => void;
+  onRollDice: () => void;
+  onBoardDice?: {
+    visible: boolean;
+    value: number | null;
+    isRolling: boolean;
+    isExiting: boolean;
+    rollKey: number;
+  } | null;
+  activeReactions?: EmojiReactionEvent[];
+  onSendReaction: (emoji: string) => void;
+  isVoiceActive: boolean;
+  onToggleVoice: () => void;
+  voiceController?: RoomVoiceChatController;
+  onShareGame?: () => void;
+  onOpenPauseMenu: () => void;
+  onOpenSoundSettings: () => void;
+  onOpenChat: () => void;
+  onCreateTableFallback: (e: React.FormEvent) => void;
+  lang: 'darija' | 'msa';
+}
+
+export const MoroccanInGameView: React.FC<MoroccanInGameViewProps> = ({
+  roomState,
+  legalMoves,
+  myColors,
+  playerId,
+  playerName,
+  playerAvatar,
+  isMyTurn,
+  activeColor,
+  remainingSeconds,
+  currentBoardRotation,
+  manualRotationOffset = 0,
+  onRotateBoard,
+  onResetBoardRotation,
+  myPrimaryColor,
+  themeMode,
+  animatingPawns,
+  pawnSize,
+  isRollingAnim,
+  onSelectPawnMove,
+  onRollDice,
+  onBoardDice,
+  activeReactions = [],
+  onSendReaction,
+  isVoiceActive,
+  onToggleVoice,
+  voiceController,
+  onShareGame,
+  onOpenPauseMenu,
+  onOpenSoundSettings,
+  onOpenChat,
+  onCreateTableFallback,
+  lang,
+}) => {
+  // Fallback initial state if standalone/preview
+  const effectiveGameState =
+    roomState ||
+    createInitialGameState(
+      'LOBBY',
+      playerId,
+      'host-socket',
+      playerName || (lang === 'darija' ? 'سفيان' : 'Soufiane'),
+      4
+    );
+
+  // Authoritative Server-Synchronized Match Timer
+  const [serverClockOffsetMs, setServerClockOffsetMs] = useState(0);
+  const [matchRemainingSec, setMatchRemainingSec] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (effectiveGameState.serverTimestamp) {
+      setServerClockOffsetMs(effectiveGameState.serverTimestamp - Date.now());
+    }
+  }, [effectiveGameState.serverTimestamp, effectiveGameState.stateSeq]);
+
+  useEffect(() => {
+    const endsAt = effectiveGameState.matchEndsAt;
+    const durationSec = effectiveGameState.matchDurationSeconds;
+    if (!durationSec || durationSec <= 0 || !endsAt || effectiveGameState.status !== 'PLAYING') {
+      setMatchRemainingSec(null);
+      return;
+    }
+
+    const updateRemaining = () => {
+      const authoritativeNow = Date.now() + serverClockOffsetMs;
+      const diffSec = Math.max(0, Math.ceil((endsAt - authoritativeNow) / 1000));
+      setMatchRemainingSec(diffSec);
+    };
+
+    updateRemaining();
+    const interval = window.setInterval(updateRemaining, 250);
+    return () => window.clearInterval(interval);
+  }, [
+    effectiveGameState.matchEndsAt,
+    effectiveGameState.matchDurationSeconds,
+    effectiveGameState.status,
+    serverClockOffsetMs,
+  ]);
+
+  const formatMatchTimer = (sec: number | null) => {
+    if (sec === null) {
+      if (
+        effectiveGameState.matchDurationSeconds &&
+        effectiveGameState.matchDurationSeconds > 0
+      ) {
+        const m = Math.floor(effectiveGameState.matchDurationSeconds / 60);
+        const s = effectiveGameState.matchDurationSeconds % 60;
+        return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+      }
+      return 'بدون حد زمني';
+    }
+    const mins = Math.floor(sec / 60);
+    const secs = sec % 60;
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  };
+
+  // Player helper lookup
+  const getPlayerByColor = (color: PlayerColor, fallbackName: string, fallbackAvatar: string) => {
+    const slot = roomState?.players?.find((p) => p.assignedColors.includes(color));
+    return {
+      playerId: slot?.playerId,
+      name: slot?.name || fallbackName,
+      avatar: slot?.avatar || fallbackAvatar,
+      capturesCount: slot?.capturesCount || 0,
+    };
+  };
+
+  const pRed = getPlayerByColor('red', 'اللاعب 2', '🎲');
+  const pYellow = getPlayerByColor('yellow', 'Adil', '👑');
+  const pGreen = getPlayerByColor('green', 'Yassine', '⚡');
+  const pBlue = getPlayerByColor('blue', playerName || 'اللاعب 1', playerAvatar || '👑');
+
+  const is1v1EightPawnMode = effectiveGameState.gameModeType === '1v1_classic';
+  // Player 1 controls BLUE (+ YELLOW in 1v1), Player 2 controls RED (+ GREEN in 1v1)
+  const player1Blue = pBlue;
+  const player2Red = pRed;
+
+  const isPlayer1Turn =
+    effectiveGameState.status === 'PLAYING' &&
+    (activeColor === 'blue' || (is1v1EightPawnMode && activeColor === 'yellow'));
+  const isPlayer2Turn =
+    effectiveGameState.status === 'PLAYING' &&
+    (activeColor === 'red' || (is1v1EightPawnMode && activeColor === 'green'));
+
+  const player1FinishedCount = is1v1EightPawnMode
+    ? (effectiveGameState.pawns.blue?.filter((pos) => pos === 208).length || 0) +
+      (effectiveGameState.pawns.yellow?.filter((pos) => pos === 208).length || 0)
+    : effectiveGameState.pawns.blue?.filter((pos) => pos === 208).length || 0;
+
+  const player2FinishedCount = is1v1EightPawnMode
+    ? (effectiveGameState.pawns.red?.filter((pos) => pos === 308).length || 0) +
+      (effectiveGameState.pawns.green?.filter((pos) => pos === 308).length || 0)
+    : effectiveGameState.pawns.red?.filter((pos) => pos === 308).length || 0;
+
+  const totalPawnsPerPlayer = is1v1EightPawnMode ? 8 : 4;
+
+  const renderAvatarContent = (avatar: string) => {
+    if (avatar.startsWith('data:') || avatar.startsWith('http') || avatar.startsWith('/')) {
+      return <img src={avatar} alt="Avatar" className="w-full h-full object-cover" />;
+    }
+    return <span className="text-base select-none">{avatar}</span>;
+  };
+
+  return (
+    <div
+      className="flex-1 w-full min-h-screen flex flex-col items-center justify-between px-2 sm:px-4 py-1.5 select-none relative z-10 bg-gradient-to-b from-[#260a3f] via-[#16052b] to-[#0d0118]"
+      style={{
+        backgroundImage:
+          'radial-gradient(ellipse at center, rgba(38,10,63,0.92) 0%, rgba(13,1,24,0.98) 100%), url("/assets/aistudio/870733450_1629121265346285_3734640220246527656_n_a56188da.webp")',
+        backgroundSize: 'cover',
+        backgroundPosition: 'center',
+      }}
+    >
+      {/* Top Moorish Arched Header */}
+      <header className="w-full max-w-[min(100%,calc(100vw-1rem),calc(56vh))] mx-auto flex items-center justify-between pt-1 pb-1.5 px-1 relative">
+        {/* Left: Golden Pause Button & Share Game Link ("شارك اللعبة") */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={onOpenPauseMenu}
+            className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-gradient-to-b from-[#FDE047] via-[#D97706] to-[#78350F] p-0.5 shadow-[0_4px_12px_rgba(0,0,0,0.6)] cursor-pointer hover:scale-105 active:scale-95 transition-transform shrink-0"
+            title="Pause ⏸"
+          >
+            <div className="w-full h-full rounded-full bg-gradient-to-b from-[#2A0845] to-[#120024] border border-amber-300/60 flex items-center justify-center text-amber-300 font-black text-sm">
+              ⏸
+            </div>
+          </button>
+          {onShareGame && (
+            <button
+              type="button"
+              onClick={onShareGame}
+              className="py-1.5 px-2.5 rounded-full bg-gradient-to-b from-[#FDE047] via-[#EAB308] to-[#B45309] text-slate-950 font-black text-[10px] sm:text-xs flex items-center gap-1 border border-[#FEF08A] shadow cursor-pointer hover:scale-105 active:scale-95 transition-transform shrink-0"
+              title="شارك اللعبة ورابط الغرفة"
+            >
+              <Share2 className="w-3.5 h-3.5 stroke-[2.5]" />
+              <span>شارك اللعبة</span>
+            </button>
+          )}
+        </div>
+
+        {/* Center: Moorish Royal Crown Crest & Gilded Title */}
+        <div className="flex flex-col items-center text-center">
+          <div className="flex items-center gap-1.5">
+            <Crown className="w-4 h-4 text-amber-400 fill-amber-400 drop-shadow-[0_2px_6px_rgba(234,179,8,0.7)]" />
+            <h1 className="text-sm sm:text-lg font-black tracking-widest text-transparent bg-clip-text bg-gradient-to-b from-[#FFF099] via-[#E8AB2C] to-[#8C5B05] uppercase font-serif drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]">
+              PARCHISI TANJAWI
+            </h1>
+            <Crown className="w-4 h-4 text-amber-400 fill-amber-400 drop-shadow-[0_2px_6px_rgba(234,179,8,0.7)]" />
+          </div>
+          <span className="text-[10px] sm:text-[11px] font-bold text-amber-200/90 font-serif tracking-wider -mt-0.5">
+            {is1v1EightPawnMode ? 'البرشي — 1 ضد 1 (8 بيادق لكل لاعب)' : 'البرشي — طنجة'}
+          </span>
+        </div>
+
+        {/* Right: Golden Emoji Reaction & Sound Settings */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <EmojiReactionBar
+            lang={lang}
+            onSendReaction={onSendReaction}
+            variant="circular"
+          />
+          <button
+            type="button"
+            onClick={onOpenSoundSettings}
+            className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-gradient-to-b from-[#FDE047] via-[#D97706] to-[#78350F] p-0.5 shadow-[0_4px_12px_rgba(0,0,0,0.6)] cursor-pointer hover:scale-105 active:scale-95 transition-transform shrink-0"
+            title="الإعدادات والصوت"
+          >
+            <div className="w-full h-full rounded-full bg-gradient-to-b from-[#2A0845] to-[#120024] border border-amber-300/60 flex items-center justify-center text-amber-300 hover:text-white">
+              <SettingsIcon className="w-4 h-4 text-amber-300" />
+            </div>
+          </button>
+        </div>
+      </header>
+
+      {/* Top Status & Server-Synchronized Match Timer Strip */}
+      <div className="w-full max-w-[min(100%,calc(100vw-1rem),calc(56vh))] mx-auto flex items-center justify-between px-1.5 mb-1 gap-2">
+        {/* Server-Synchronized Match Time Indicator */}
+        <div
+          data-testid="match-timer-badge"
+          className={`px-2.5 py-1 rounded-xl border text-[10px] sm:text-xs font-black flex items-center gap-1.5 shadow ${
+            matchRemainingSec !== null && matchRemainingSec <= 60
+              ? 'bg-rose-950/90 border-rose-400 text-rose-200 animate-pulse'
+              : 'bg-[#1a052d]/90 border-amber-400/60 text-amber-200'
+          }`}
+        >
+          <Clock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+          <span>وقت اللعب:</span>
+          <span className="font-mono text-amber-300">{formatMatchTimer(matchRemainingSec)}</span>
+        </div>
+
+        {/* If 4-player mode, show Yellow & Green secondary badges cleanly */}
+        {!is1v1EightPawnMode && effectiveGameState.mode > 2 && (
+          <div className="hidden sm:flex items-center gap-1.5 text-[10px] font-bold">
+            <span className="px-2 py-0.5 rounded-lg bg-yellow-950/80 border border-yellow-400/50 text-yellow-200">
+              🟡 {pYellow.name}
+            </span>
+            <span className="px-2 py-0.5 rounded-lg bg-emerald-950/80 border border-emerald-400/50 text-emerald-200">
+              🟢 {pGreen.name}
+            </span>
+          </div>
+        )}
+
+        {/* Board Rotation Controls */}
+        <div className="flex items-center gap-1 shrink-0">
+          {onRotateBoard && (
+            <button
+              type="button"
+              onClick={onRotateBoard}
+              className="px-2 py-1 rounded-xl bg-gradient-to-b from-[#2A0845] to-[#140024] border border-amber-400/70 hover:border-amber-300 text-amber-300 text-[10px] font-black flex items-center gap-1 shadow-[0_2px_10px_rgba(0,0,0,0.6)] cursor-pointer active:scale-95 transition-transform"
+              title="تدوير اللوحة (90° / 180° / 270°)"
+            >
+              <RotateCw className="w-3.5 h-3.5 text-amber-400" />
+              <span>{manualRotationOffset > 0 ? `${manualRotationOffset}°` : 'تدوير'}</span>
+            </button>
+          )}
+          {manualRotationOffset > 0 && onResetBoardRotation && (
+            <button
+              type="button"
+              onClick={onResetBoardRotation}
+              className="p-1 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/60 text-amber-200 text-[10px] font-black flex items-center justify-center shadow cursor-pointer active:scale-95 transition-transform"
+              title="إعادة ضبط اتجاه اللوحة (0°)"
+            >
+              <RotateCcw className="w-3.5 h-3.5 text-amber-300" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* OUTSIDE TOP: Player 2 (RED / RED+GREEN in 1v1) Profile Card - Positioned outside directly in front of RED home area */}
+      <div
+        dir="ltr"
+        className="w-full max-w-[min(100%,calc(100vw-1rem),calc(56vh))] mx-auto px-1 mb-1.5"
+      >
+        <div
+          data-testid="player2-red-home-panel"
+          className={`flex items-center justify-between gap-2 px-3 py-2 rounded-2xl border-2 transition-all shadow-md ${
+            isPlayer2Turn
+              ? 'bg-gradient-to-r from-red-950/95 via-red-900/90 to-[#2A0845]/95 border-red-400 shadow-[0_0_18px_rgba(239,68,68,0.7)] ring-2 ring-amber-400'
+              : 'bg-gradient-to-r from-red-950/90 to-black/85 border-red-500/70 text-red-100'
+          }`}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="relative shrink-0">
+              <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full border-2 border-red-400 bg-slate-950 flex items-center justify-center text-base overflow-hidden shadow">
+                {renderAvatarContent(player2Red.avatar)}
+              </div>
+              <span className="absolute -top-1.5 -left-1 text-xs drop-shadow">👑</span>
+              <span className="absolute -bottom-1 -right-1 px-1 rounded-full bg-red-600 text-white font-black text-[8px] border border-white/70 shadow">
+                RED
+              </span>
+            </div>
+            <div className="flex flex-col min-w-0 text-left">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="text-xs sm:text-sm font-black text-red-100 truncate">
+                  {player2Red.name}
+                </span>
+                {player2Red.name.includes('(آلي)') && (
+                  <span className="text-[9px] font-black px-1.5 py-0.2 rounded-full bg-amber-500 text-slate-950 shrink-0">
+                    BOT
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                <span className="text-[9px] font-extrabold px-1.5 py-0.5 rounded-full bg-red-500/25 text-red-200 border border-red-400/50">
+                  {is1v1EightPawnMode ? '4🔴+4🟢' : '🔴'} ({player2FinishedCount}/{totalPawnsPerPlayer})
+                </span>
+                {player2Red.capturesCount > 0 && (
+                  <span className="text-[9px] font-extrabold px-1 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/40">
+                    ⚔️ {player2Red.capturesCount}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Active Opponent Turn Indicator */}
+          <div className="flex items-center gap-1 shrink-0">
+            {isPlayer2Turn ? (
+              <span className="text-[10px] sm:text-xs font-black px-2.5 py-1 rounded-xl bg-red-600/90 text-white border border-amber-300 shadow animate-pulse flex items-center gap-1">
+                <span>▶ نوبة الخصم</span>
+                <span className="font-mono text-amber-200 font-extrabold">({remainingSeconds}ث)</span>
+              </span>
+            ) : (
+              <span className="text-[10px] font-bold text-red-300/80 px-2 py-0.5 rounded-lg bg-black/40 border border-red-500/30">
+                دار الأحمر (22)
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Central Interactive Moroccan Parchisi Board */}
+      <div className="w-full max-w-[min(100%,calc(100vw-1rem),calc(56vh))] mx-auto relative flex flex-col items-center">
+        {/* Luxury Gilded Filigree Moroccan Frame */}
+        <div className="w-full rounded-2xl p-1.5 sm:p-2 bg-gradient-to-b from-[#2A0845] via-[#140024] to-[#0A0012] border-2 border-[#D4AF37]/90 shadow-[0_12px_45px_rgba(0,0,0,0.95),inset_0_2px_8px_rgba(255,255,255,0.2)] relative">
+          {/* Corner Ornaments */}
+          <div className="absolute top-1 left-1 w-2.5 h-2.5 rounded-full bg-amber-400/80 shadow pointer-events-none" />
+          <div className="absolute top-1 right-1 w-2.5 h-2.5 rounded-full bg-amber-400/80 shadow pointer-events-none" />
+          <div className="absolute bottom-1 left-1 w-2.5 h-2.5 rounded-full bg-amber-400/80 shadow pointer-events-none" />
+          <div className="absolute bottom-1 right-1 w-2.5 h-2.5 rounded-full bg-amber-400/80 shadow pointer-events-none" />
+
+          {/* The Original Moroccan Board (100% Intact with Tangier rules and safe stars, completely clear of overlays) */}
+          <div className="w-full aspect-square relative rounded-xl overflow-hidden shadow-2xl bg-[#0F0804]">
+            <MoroccanBoard
+              gameState={effectiveGameState}
+              legalMoves={legalMoves}
+              myColors={myColors}
+              onSelectMove={onSelectPawnMove}
+              activeReactions={activeReactions}
+              rotationDegrees={currentBoardRotation}
+              playerOrientationColor={myPrimaryColor}
+              artworkRotation={0}
+              themeMode={themeMode}
+              animatingPawns={animatingPawns}
+              pawnSize={pawnSize}
+              isRollingDice={isRollingAnim}
+              onRollDice={() => {
+                if (roomState && isMyTurn && roomState.diceRoll === null && !isRollingAnim) {
+                  onRollDice();
+                } else if (!roomState) {
+                  onCreateTableFallback({ preventDefault: () => {} } as React.FormEvent);
+                }
+              }}
+              lang={lang}
+              onBoardDice={onBoardDice}
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* OUTSIDE BOTTOM: Player 1 (BLUE / BLUE+YELLOW in 1v1) Profile Card & Centered 3D Golden Dice */}
+      <div
+        dir="ltr"
+        className="w-full max-w-[min(100%,calc(100vw-1rem),calc(56vh))] mx-auto grid grid-cols-[1fr_auto] items-center gap-2 px-1 mt-2 mb-1.5"
+      >
+        {/* Left: Player 1 Card — Positioned directly outside in front of BLUE Home Area */}
+        <div
+          data-testid="player1-blue-home-panel"
+          className={`flex items-center justify-between gap-2 p-2 sm:px-3 sm:py-2.5 rounded-2xl border-2 transition-all min-w-0 ${
+            isPlayer1Turn
+              ? 'bg-gradient-to-r from-blue-950/95 via-blue-900/90 to-[#2A0845]/95 border-blue-400 shadow-[0_0_18px_rgba(59,130,246,0.65)] ring-2 ring-amber-400'
+              : 'bg-gradient-to-r from-blue-950/90 to-black/85 border-blue-500/70 text-blue-100'
+          }`}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="relative shrink-0">
+              <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full border-2 border-blue-400 bg-slate-950 flex items-center justify-center text-base overflow-hidden shadow">
+                {renderAvatarContent(player1Blue.avatar)}
+              </div>
+              <span className="absolute -top-1.5 -left-1 text-xs drop-shadow">👑</span>
+              <span className="absolute -bottom-1 -right-1 px-1 rounded-full bg-blue-600 text-white font-black text-[8px] border border-white/70 shadow">
+                BLUE
+              </span>
+            </div>
+            <div className="flex flex-col min-w-0 text-left">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="text-xs sm:text-sm font-black text-blue-100 truncate">
+                  {player1Blue.name}
+                </span>
+                {player1Blue.name.includes('(آلي)') && (
+                  <span className="text-[9px] font-black px-1.5 py-0.2 rounded-full bg-amber-500 text-slate-950 shrink-0">
+                    BOT
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                <span className="text-[9px] font-extrabold px-1.5 py-0.5 rounded-full bg-blue-500/25 text-sky-200 border border-blue-400/50">
+                  {is1v1EightPawnMode ? '4🔵+4🟡' : '🔵'} ({player1FinishedCount}/{totalPawnsPerPlayer})
+                </span>
+                {player1Blue.capturesCount > 0 && (
+                  <span className="text-[9px] font-extrabold px-1 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/40">
+                    ⚔️ {player1Blue.capturesCount}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Active Turn Status Badge for Player 1 */}
+          <div className="flex items-center gap-1 shrink-0">
+            {isPlayer1Turn ? (
+              <span className="text-[10px] sm:text-xs font-black px-2.5 py-1 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 text-slate-950 border border-amber-200 shadow animate-bounce flex items-center gap-1">
+                <span>▶ دورك الآن!</span>
+                <span className="font-mono font-extrabold">({remainingSeconds}ث)</span>
+              </span>
+            ) : (
+              <span className="text-[10px] font-bold text-sky-300/80 px-2 py-0.5 rounded-lg bg-black/40 border border-blue-500/30">
+                دار الأزرق (56)
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Right: Centered 3D Golden Dice Button */}
+        <div className="flex flex-col items-center justify-center shrink-0 px-1">
+          <button
+            type="button"
+            data-testid="centered-board-dice-button"
+            onClick={() => {
+              if (
+                roomState &&
+                isMyTurn &&
+                roomState.diceRoll === null &&
+                !isRollingAnim &&
+                !onBoardDice?.visible
+              ) {
+                onRollDice();
+              } else if (!roomState) {
+                onCreateTableFallback({ preventDefault: () => {} } as React.FormEvent);
+              }
+            }}
+            disabled={Boolean(
+              roomState &&
+                (!isMyTurn ||
+                  roomState.diceRoll !== null ||
+                  isRollingAnim ||
+                  Boolean(onBoardDice?.visible))
+            )}
+            className={`relative w-16 h-16 sm:w-20 sm:h-20 rounded-full p-1.5 flex items-center justify-center transition-all cursor-pointer shrink-0 ${
+              isMyTurn &&
+              roomState?.diceRoll === null &&
+              !isRollingAnim &&
+              !onBoardDice?.visible
+                ? 'bg-gradient-to-b from-[#FFF099] via-[#E8AB2C] to-[#8C5B05] shadow-[0_0_30px_rgba(245,158,11,0.95)] scale-105 animate-bounce'
+                : 'bg-gradient-to-b from-[#D4AF37] to-[#78350F] shadow-[0_6px_22px_rgba(0,0,0,0.85)] opacity-95'
+            }`}
+            title="رمي النرد الذهبي 🎲"
+          >
+            <div className="w-full h-full rounded-full overflow-hidden border-2 border-amber-200/95 shadow-inner bg-slate-950 flex items-center justify-center relative">
+              {isRollingAnim || onBoardDice?.visible ? (
+                <div className="flex flex-col items-center justify-center text-center p-1">
+                  <span className="text-xl sm:text-2xl animate-pulse">🎲</span>
+                </div>
+              ) : (
+                <>
+                  <img
+                    src="/assets/aistudio/IMG_9221_b06fca13.jpeg"
+                    alt="Golden Die"
+                    className="w-full h-full object-cover rounded-full"
+                  />
+                  {/* Dice Roll Result Overlay */}
+                  {roomState?.diceRoll !== null && roomState?.diceRoll !== undefined && (
+                    <div className="absolute inset-0 bg-black/60 backdrop-blur-[2px] flex items-center justify-center animate-in zoom-in-75 duration-200">
+                      <span className="text-2xl sm:text-3xl font-black text-amber-300 drop-shadow-[0_2px_10px_rgba(0,0,0,0.95)] font-mono">
+                        {roomState.diceRoll}
+                      </span>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          </button>
+          <span className="mt-1 text-[10px] font-black text-amber-300 tracking-wide">
+            {isRollingAnim || onBoardDice?.visible
+              ? '🎲 في وسط اللوحة...'
+              : isMyTurn && roomState?.diceRoll === null
+              ? 'ارمِ النرد 🎲'
+              : roomState?.diceRoll
+              ? `الرمية: ${roomState.diceRoll}`
+              : `${remainingSeconds}ث`}
+          </span>
+        </div>
+      </div>
+
+      {/* Clear Arabic Voice Permission / Connection Feedback */}
+      {voiceController?.errorMessage && (
+        <div
+          dir="rtl"
+          role="alert"
+          className="w-full max-w-[min(100%,calc(100vw-1rem),calc(56vh))] mx-auto mb-1 px-3 py-1.5 rounded-xl bg-rose-950/90 border border-rose-500/80 text-rose-200 text-[11px] font-bold flex items-center justify-between gap-2"
+        >
+          <div className="flex items-center gap-1.5">
+            <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+            <span>{voiceController.errorMessage}</span>
+          </div>
+          <button
+            type="button"
+            onClick={voiceController.retryConnection}
+            className="py-0.5 px-2 rounded-lg bg-rose-500/30 border border-rose-400 text-rose-100 text-[10px] font-black shrink-0 cursor-pointer"
+          >
+            إعادة المحاولة
+          </button>
+        </div>
+      )}
+
+      {/* Bottom Communication Bar: Quick Chat (... Dardacha ...) + Individual Microphone & Speaker Mute Controls */}
+      <div className="w-full max-w-[min(100%,calc(100vw-1rem),calc(56vh))] mx-auto pb-1.5 px-1 flex items-center justify-between gap-2">
+        {/* Quick Chat Button (... Dardacha ... with Badge 3) */}
+        <button
+          type="button"
+          onClick={onOpenChat}
+          className="py-2 px-3 rounded-2xl bg-gradient-to-r from-[#2A0845] to-[#140024] border border-amber-400/70 hover:border-amber-300 text-amber-300 text-xs font-black flex items-center justify-between gap-1.5 shadow-[0_4px_16px_rgba(0,0,0,0.6)] cursor-pointer transition-transform active:scale-95 shrink-0"
+        >
+          <div className="flex items-center gap-1.5 min-w-0">
+            <MessageSquare className="w-4 h-4 text-amber-400 shrink-0" />
+            <span className="truncate text-[11px] font-mono tracking-wide font-black">
+              ... Dardacha ...
+            </span>
+          </div>
+          <span className="w-4 h-4 rounded-full bg-gradient-to-b from-[#FDE047] to-[#B45309] text-slate-950 font-black text-[9px] flex items-center justify-center shrink-0 shadow">
+            3
+          </span>
+        </button>
+
+        {/* Direct Voice Chat Controls (Microphone Button + Separate Opponent Speaker Mute Button) */}
+        <div className="flex-1 min-w-0">
+          {voiceController ? (
+            <VoiceChatBar
+              controller={voiceController}
+              players={effectiveGameState.players}
+              playerId={playerId}
+              compact
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={onToggleVoice}
+              className={`w-full py-2 px-3 rounded-2xl border text-xs font-black flex items-center justify-center gap-2 shadow-[0_4px_16px_rgba(0,0,0,0.6)] cursor-pointer transition-transform active:scale-95 ${
+                isVoiceActive
+                  ? 'bg-emerald-950/90 border-emerald-400 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.5)]'
+                  : 'bg-gradient-to-r from-[#2A0845] to-[#140024] border-amber-400/70 hover:border-amber-300 text-amber-300'
+              }`}
+            >
+              <Mic
+                className={`w-4 h-4 shrink-0 ${
+                  isVoiceActive ? 'text-emerald-400 animate-pulse' : 'text-amber-400'
+                }`}
+              />
+              <span className="truncate text-[11px] font-black">
+                {isVoiceActive ? 'متصل بالصوت' : 'تشغيل الميكرو'}
+              </span>
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,3365 @@
+import express from 'express';
+import { createServer as createHttpServer } from 'http';
+import { Server as SocketIOServer } from 'socket.io';
+import { io as createClientSocket } from 'socket.io-client';
+import path from 'path';
+import fs from 'fs';
+import { fileURLToPath } from 'url';
+import type {
+  GameRoomState,
+  PlayerColor,
+  MoroccanRulesConfig,
+  GameModeType,
+  PlayerSlot,
+} from './src/shared/parchisiEngine.ts';
+import {
+  PLAYER_ORDER,
+  COLOR_CONFIG,
+  ONE_VS_ONE_TEAM_1_COLORS,
+  ONE_VS_ONE_TEAM_2_COLORS,
+  createInitialGameState,
+  getAllocatedColorsForTwoPlayers,
+  getCurrentActiveColor,
+  getOwnerOfColor,
+  isOneVsOneEightPawnMode,
+  isColorControlledByActivePlayer,
+  executeDiceRoll,
+  executePawnMove,
+  getValidMovesForCurrentState,
+  advanceTurnToNextColor,
+  getStartingTurnIndexForMatch,
+  resolveMatchByTimeLimit,
+  isMatchTimerAllowedForMode,
+} from './src/shared/parchisiEngine.ts';
+import {
+  TABLE_TIERS,
+  getTierConfig,
+  type TableTierId,
+  type GameVariant,
+} from './src/shared/tableTiers.ts';
+import { generateRoomTurnCredentials } from './src/shared/turnCredentialsService.ts';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const DATA_DIR = path.join(__dirname, '.data');
+const ROOMS_FILE = path.join(DATA_DIR, 'rooms.json');
+const USERS_FILE = path.join(DATA_DIR, 'users.json');
+
+const FB_APP_ID = process.env.FACEBOOK_APP_ID || process.env.CLIENT_ID || '';
+const FB_APP_SECRET = process.env.FACEBOOK_APP_SECRET || process.env.CLIENT_SECRET || '';
+
+export interface UserProfile {
+  id: string; // Internal player ID
+  facebookId?: string;
+  name: string;
+  email?: string;
+  avatar: string;
+  isFacebookAuth: boolean;
+  createdAt: number;
+  lastLogin: number;
+  coins: number;
+  gems: number;
+  level: number;
+  xp: number;
+}
+
+export interface GemTransaction {
+  transactionId: string;
+  playerId: string;
+  tierId: string;
+  entryGems: number;
+  roomCode: string;
+  mode: 2 | 3 | 4;
+  timestamp: number;
+  status: 'pending' | 'completed' | 'rolled_back' | 'failed';
+}
+
+const processedTransactions = new Map<string, GemTransaction>();
+
+export interface OnlinePlayerInfo {
+  playerId: string;
+  socketId: string;
+  name: string;
+  avatar: string;
+  facebookId?: string;
+  isFacebookAuth: boolean;
+  currentRoomCode?: string;
+  status: 'online' | 'in_room' | 'in_game';
+  lastSeen: number;
+}
+
+export interface PendingInvite {
+  inviteId: string;
+  fromPlayerId: string;
+  fromPlayerName: string;
+  fromPlayerAvatar: string;
+  toPlayerId: string;
+  roomCode: string;
+  mode: number;
+  timestamp: number;
+  status: 'pending' | 'accepted' | 'declined' | 'cancelled';
+}
+
+export interface DeletionRecord {
+  code: string;
+  facebookId?: string;
+  playerId?: string;
+  status: 'completed';
+  deletedAt: number;
+}
+
+const userProfiles = new Map<string, UserProfile>();
+const onlinePlayers = new Map<string, OnlinePlayerInfo>();
+const pendingInvites = new Map<string, PendingInvite>();
+const deletionRequests = new Map<string, DeletionRecord>();
+const DELETIONS_FILE = path.join(DATA_DIR, 'deletions.json');
+
+function loadPersistedDeletions() {
+  try {
+    if (fs.existsSync(DELETIONS_FILE)) {
+      const raw = fs.readFileSync(DELETIONS_FILE, 'utf-8');
+      const parsed = JSON.parse(raw) as Record<string, DeletionRecord>;
+      Object.entries(parsed).forEach(([code, record]) => {
+        deletionRequests.set(code, record);
+      });
+    }
+  } catch (err) {
+    console.warn('Could not load persisted deletions:', err);
+  }
+}
+
+function savePersistedDeletions() {
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    const obj: Record<string, DeletionRecord> = {};
+    deletionRequests.forEach((rec, code) => {
+      obj[code] = rec;
+    });
+    fs.writeFileSync(DELETIONS_FILE, JSON.stringify(obj, null, 2), 'utf-8');
+  } catch (err) {
+    console.warn('Could not persist deletions:', err);
+  }
+}
+
+function loadPersistedUsers() {
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    if (fs.existsSync(USERS_FILE)) {
+      const raw = fs.readFileSync(USERS_FILE, 'utf-8');
+      const parsed = JSON.parse(raw) as Record<string, UserProfile>;
+      Object.entries(parsed).forEach(([id, profile]) => {
+        if (typeof profile.coins !== 'number') profile.coins = 5200;
+        if (typeof profile.gems !== 'number') profile.gems = 25000;
+        if (typeof profile.level !== 'number') profile.level = 15;
+        if (typeof profile.xp !== 'number') profile.xp = 24;
+        userProfiles.set(id, profile);
+      });
+    }
+  } catch (err) {
+    console.warn('Could not load persisted users:', err);
+  }
+}
+
+export function getOrCreateUserProfile(
+  playerId: string,
+  name?: string,
+  avatar?: string,
+  isFacebook = false,
+  facebookId?: string
+): UserProfile {
+  let existing = userProfiles.get(playerId);
+  if (!existing) {
+    existing = {
+      id: playerId,
+      facebookId,
+      name: name?.trim() || 'سفيان الزيرو',
+      avatar: avatar || '👑',
+      isFacebookAuth: isFacebook,
+      createdAt: Date.now(),
+      lastLogin: Date.now(),
+      coins: 5200,
+      gems: 25000,
+      level: 15,
+      xp: 24,
+    };
+    userProfiles.set(playerId, existing);
+    savePersistedUsers();
+  } else {
+    if (typeof existing.coins !== 'number') existing.coins = 5200;
+    if (typeof existing.gems !== 'number') existing.gems = 25000;
+    if (typeof existing.level !== 'number') existing.level = 15;
+    if (typeof existing.xp !== 'number') existing.xp = 24;
+    if (name?.trim() && (!existing.name || existing.name === 'لاعب بارشيسي')) {
+      existing.name = name.trim();
+    }
+    if (avatar && !existing.avatar) {
+      existing.avatar = avatar;
+    }
+    existing.lastLogin = Date.now();
+  }
+  return existing;
+}
+
+function savePersistedUsers() {
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    const obj: Record<string, UserProfile> = {};
+    userProfiles.forEach((profile, id) => {
+      obj[id] = profile;
+    });
+    fs.writeFileSync(USERS_FILE, JSON.stringify(obj, null, 2), 'utf-8');
+  } catch (err) {
+    console.warn('Could not persist users:', err);
+  }
+}
+
+const RAW_APP_URL = process.env.APP_URL || '';
+const IS_DEV_CONTAINER = RAW_APP_URL.includes('//ais-dev-');
+const PUBLIC_SHARED_URL = IS_DEV_CONTAINER
+  ? RAW_APP_URL.replace('//ais-dev-', '//ais-pre-')
+  : RAW_APP_URL;
+
+export const rooms = new Map<string, GameRoomState>();
+
+function loadPersistedRooms() {
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    if (fs.existsSync(ROOMS_FILE)) {
+      const raw = fs.readFileSync(ROOMS_FILE, 'utf-8');
+      const parsed = JSON.parse(raw) as Record<string, GameRoomState>;
+      Object.entries(parsed).forEach(([code, state]) => {
+        rooms.set(code, state);
+      });
+    }
+  } catch (err) {
+    console.warn('Could not load persisted rooms:', err);
+  }
+}
+
+function savePersistedRooms() {
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    const obj: Record<string, GameRoomState> = {};
+    rooms.forEach((state, code) => {
+      obj[code] = state;
+    });
+    fs.writeFileSync(ROOMS_FILE, JSON.stringify(obj, null, 2), 'utf-8');
+  } catch (err) {
+    console.warn('Could not persist rooms:', err);
+  }
+}
+
+function generateRoomCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = '';
+  for (let i = 0; i < 5; i++) {
+    code += chars.charAt(Math.floor(Math.random() * chars.length));
+  }
+  return rooms.has(code) ? generateRoomCode() : code;
+}
+
+export interface PaidTableEntryParams {
+  playerId: string;
+  playerName?: string;
+  avatar?: string;
+  mode: 2 | 3 | 4;
+  gameModeType?: GameModeType;
+  tableTierId: TableTierId;
+  gameVariant?: GameVariant;
+  transactionId?: string;
+  roomCode?: string;
+  socketId?: string;
+  turnDurationSeconds?: 15 | 30;
+}
+
+export interface PaidTableEntryResult {
+  success: boolean;
+  error?: string;
+  messageDarija: string;
+  messageMSA: string;
+  roomCode?: string;
+  tableTierId?: TableTierId;
+  mode?: 2 | 3 | 4;
+  balance?: { coins: number; gems: number; level: number; xp: number };
+  deductedGems?: number;
+  requiredGems?: number;
+  currentGems?: number;
+  shortfall?: number;
+  refunded?: boolean;
+}
+
+export function processPaidTableEntry(params: PaidTableEntryParams): PaidTableEntryResult {
+  const {
+    playerId,
+    playerName,
+    avatar,
+    mode = 2,
+    tableTierId = 'beginner',
+    gameVariant = 'classic',
+    roomCode,
+    socketId,
+  } = params;
+
+  if (!playerId) {
+    return {
+      success: false,
+      error: 'MISSING_PLAYER_ID',
+      messageDarija: 'معرف اللاعب غير متوفر.',
+      messageMSA: 'معرف اللاعب غير متوفر.',
+    };
+  }
+
+  const transactionId =
+    params.transactionId || `tx-${playerId}-${tableTierId}-${Date.now()}`;
+
+  // 1. Idempotency Check: Prevent duplicate charges from repeated taps, retries, or reconnects
+  const cachedTx = processedTransactions.get(transactionId);
+  if (cachedTx) {
+    const user = getOrCreateUserProfile(playerId, playerName, avatar);
+    if (cachedTx.status === 'completed') {
+      return {
+        success: true,
+        roomCode: cachedTx.roomCode,
+        tableTierId: cachedTx.tierId as TableTierId,
+        mode: cachedTx.mode,
+        balance: { coins: user.coins, gems: user.gems, level: user.level, xp: user.xp },
+        deductedGems: 0, // already deducted once
+        messageDarija: 'تم تأكيد الدخول إلى الطاولة بنجاح (معاملة سابقة).',
+        messageMSA: 'تم تأكيد الانضمام للطاولة بنجاح (معاملة سابقة).',
+      };
+    }
+  }
+
+  // 2. Validate Tier Configuration
+  const tierConfig = getTierConfig(tableTierId);
+  const entryFee = tierConfig.entryGems;
+  const gameMode = (mode === 2 ? 2 : mode === 3 ? 3 : 4) as 2 | 3 | 4;
+
+  // 3. Retrieve or Create User Profile (Server Authoritative)
+  const user = getOrCreateUserProfile(playerId, playerName, avatar);
+
+  // 4. Balance Verification: Server must verify current gem balance
+  if (user.gems < entryFee) {
+    const shortfall = entryFee - user.gems;
+    return {
+      success: false,
+      error: 'INSUFFICIENT_GEMS',
+      requiredGems: entryFee,
+      currentGems: user.gems,
+      shortfall,
+      messageDarija: `ما كافينكش الجواهر! خاصك ${entryFee.toLocaleString()} جوهرة، رصيدك الحالي: ${user.gems.toLocaleString()} جوهرة (ناقصك ${shortfall.toLocaleString()} جوهرة).`,
+      messageMSA: `رصيد الجواهر غير كافٍ! رسوم الدخول ${entryFee.toLocaleString()} جوهرة ورصيدك الحالي ${user.gems.toLocaleString()} جوهرة (ينقصك ${shortfall.toLocaleString()} جوهرة).`,
+      balance: { coins: user.coins, gems: user.gems, level: user.level, xp: user.xp },
+    };
+  }
+
+  // 5. Deduct the entry fee exactly once on the authoritative server
+  user.gems -= entryFee;
+  savePersistedUsers();
+
+  // Record transaction in pending state
+  const txRecord: GemTransaction = {
+    transactionId,
+    playerId,
+    tierId: tableTierId,
+    entryGems: entryFee,
+    roomCode: '',
+    mode: gameMode,
+    timestamp: Date.now(),
+    status: 'pending',
+  };
+  processedTransactions.set(transactionId, txRecord);
+
+  // 6. Create or join the appropriate multiplayer room
+  try {
+    let targetRoomCode = roomCode ? roomCode.trim().toUpperCase() : '';
+
+    if (targetRoomCode && rooms.has(targetRoomCode)) {
+      const existingRoom = rooms.get(targetRoomCode)!;
+      const humanCount = existingRoom.players.filter((p) => !p.isBot).length;
+      if (humanCount >= existingRoom.mode && !existingRoom.players.some((p) => p.playerId === playerId)) {
+        throw new Error('ROOM_FULL');
+      }
+      txRecord.roomCode = targetRoomCode;
+      txRecord.status = 'completed';
+      savePersistedRooms();
+      return {
+        success: true,
+        roomCode: targetRoomCode,
+        tableTierId,
+        mode: existingRoom.mode,
+        balance: { coins: user.coins, gems: user.gems, level: user.level, xp: user.xp },
+        deductedGems: entryFee,
+        messageDarija: `تم الدخول إلى طاولة ${tierConfig.nameDarija} وخصم ${entryFee.toLocaleString()} جوهرة بنجاح!`,
+        messageMSA: `تم الانضمام إلى طاولة ${tierConfig.nameMSA} وخصم ${entryFee.toLocaleString()} جوهرة بنجاح!`,
+      };
+    } else {
+      const newRoomCode = generateRoomCode();
+      const effectiveModeType: GameModeType | undefined =
+        params.gameModeType || (gameMode === 2 ? '1v1_classic' : gameMode === 3 ? '3p_guard' : '4p_ffa');
+      const initialRules = params.turnDurationSeconds
+        ? { turnDurationSeconds: params.turnDurationSeconds === 15 ? 15 : 30 }
+        : undefined;
+      const state = createInitialGameState(
+        newRoomCode,
+        playerId,
+        socketId || '',
+        playerName?.trim() || user.name || 'اللاعب 1',
+        gameMode,
+        initialRules,
+        effectiveModeType
+      );
+      state.tableTier = tableTierId;
+      state.entryFee = entryFee;
+      state.gameVariant = gameVariant;
+      if (avatar || user.avatar) {
+        state.players[0].avatar = avatar || user.avatar;
+      }
+      rooms.set(newRoomCode, state);
+      savePersistedRooms();
+
+      txRecord.roomCode = newRoomCode;
+      txRecord.status = 'completed';
+
+      return {
+        success: true,
+        roomCode: newRoomCode,
+        tableTierId,
+        mode: gameMode,
+        balance: { coins: user.coins, gems: user.gems, level: user.level, xp: user.xp },
+        deductedGems: entryFee,
+        messageDarija: `تم إنشاء طاولة ${tierConfig.nameDarija} وخصم ${entryFee.toLocaleString()} جوهرة بنجاح!`,
+        messageMSA: `تم فتح طاولة ${tierConfig.nameMSA} وخصم ${entryFee.toLocaleString()} جوهرة بنجاح!`,
+      };
+    }
+  } catch (err: any) {
+    // 7. TRANSACTION ROLLBACK / REFUND: If room creation or joining fails, refund the deducted gems!
+    user.gems += entryFee;
+    savePersistedUsers();
+    txRecord.status = 'rolled_back';
+
+    const errMsg = err?.message === 'ROOM_FULL' ? 'الغرفة ممتلئة' : 'فشل إنشاء أو الانضمام للغرفة';
+    return {
+      success: false,
+      error: 'ROOM_ENTRY_FAILED',
+      refunded: true,
+      messageDarija: `تعذر الدخول إلى الطاولة (${errMsg})! تم استرداد ${entryFee.toLocaleString()} جوهرة إلى حسابك بنجاح.`,
+      messageMSA: `تعذر الانضمام إلى الطاولة (${errMsg})! تم استرداد ${entryFee.toLocaleString()} جوهرة إلى محفظتك بنجاح.`,
+      balance: { coins: user.coins, gems: user.gems, level: user.level, xp: user.xp },
+    };
+  }
+}
+
+async function startServer() {
+  loadPersistedRooms();
+  loadPersistedUsers();
+  loadPersistedDeletions();
+
+  const app = express();
+  app.use(express.json());
+  app.use(express.urlencoded({ extended: true }));
+
+  const httpServer = createHttpServer(app);
+  const io = new SocketIOServer(httpServer, {
+    path: '/api/socket',
+    cors: {
+      origin: '*',
+      methods: ['GET', 'POST'],
+    },
+  });
+
+  // API health check, app config, and room lookup
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      status: 'ok',
+      activeRooms: rooms.size,
+      publicUrl: PUBLIC_SHARED_URL,
+      bridgedToPublic: IS_DEV_CONTAINER,
+    });
+  });
+
+  app.get('/api/config', (_req, res) => {
+    res.json({
+      appUrl: PUBLIC_SHARED_URL,
+    });
+  });
+
+  // --- Facebook OAuth & Player Authentication API ---
+  // --- Facebook OAuth & Player Authentication API ---
+  const CANONICAL_PRE_REDIRECT_URI =
+    'https://ais-pre-pgjnqoxdcfw3ijl2wjjkjq-599030948704.europe-west3.run.app/auth/facebook/callback';
+
+  const getFacebookRedirectUri = (req: express.Request): string => {
+    // When running in local development outside of Cloud Run:
+    const host = req.get('x-forwarded-host') || req.get('host') || '';
+    if (
+      (host.startsWith('localhost:') || host === 'localhost' || host.startsWith('127.0.0.1')) &&
+      !req.get('x-forwarded-host') &&
+      !process.env.APP_URL
+    ) {
+      return 'http://localhost:3000/auth/facebook/callback';
+    }
+
+    // In Cloud Run (both dev and shared PRE), ALWAYS use the canonical HTTPS PRE callback
+    // configured in Meta App Dashboard under Valid OAuth Redirect URIs. This guarantees:
+    // 1) The redirect_uri sent to Meta /dialog/oauth matches Meta's allowlist.
+    // 2) The redirect_uri sent to Meta /oauth/access_token is 100% identical.
+    // 3) Never emits localhost or unallowlisted domains.
+    return CANONICAL_PRE_REDIRECT_URI;
+  };
+
+  app.get('/api/auth/facebook/config', (req, res) => {
+    const redirectUri = getFacebookRedirectUri(req);
+    res.json({
+      configured: Boolean(FB_APP_ID && FB_APP_SECRET),
+      appId: FB_APP_ID || null,
+      redirectUriDev: 'https://ais-dev-pgjnqoxdcfw3ijl2wjjkjq-599030948704.europe-west3.run.app/auth/facebook/callback',
+      redirectUriProd: CANONICAL_PRE_REDIRECT_URI,
+      currentRedirectUri: redirectUri,
+    });
+  });
+
+  app.get('/api/auth/facebook/url', (req, res) => {
+    const redirectUri = getFacebookRedirectUri(req);
+    const clientOrigin =
+      (req.query.origin as string) ||
+      (req.get('referer') ? new URL(req.get('referer')!).origin : '') ||
+      'https://ais-pre-pgjnqoxdcfw3ijl2wjjkjq-599030948704.europe-west3.run.app';
+
+    if (!FB_APP_ID) {
+      console.error('[Facebook OAuth Error] /api/auth/facebook/url: FACEBOOK_APP_ID is not configured');
+      res.status(400).json({
+        configured: false,
+        error: 'FACEBOOK_APP_ID is not configured in environment variables',
+        redirectUri,
+        instructions: 'Set FACEBOOK_APP_ID and FACEBOOK_APP_SECRET in AI Studio environment variables',
+      });
+      return;
+    }
+
+    const stateObj = {
+      origin: clientOrigin,
+      nonce: Math.random().toString(36).substring(2, 10),
+      timestamp: Date.now(),
+    };
+    const state = Buffer.from(JSON.stringify(stateObj)).toString('base64url');
+
+    // Request only public_profile to eliminate "Invalid Scopes: email" warning on Meta App
+    const fbAuthUrl = `https://www.facebook.com/v19.0/dialog/oauth?client_id=${FB_APP_ID}&redirect_uri=${encodeURIComponent(
+      redirectUri
+    )}&scope=public_profile&response_type=code&state=${state}`;
+
+    console.log('[Facebook OAuth] Generated auth URL. redirect_uri:', redirectUri, 'origin:', clientOrigin);
+    res.json({ configured: true, url: fbAuthUrl, redirectUri });
+  });
+
+  const handleFacebookInit = (req: express.Request, res: express.Response) => {
+    const redirectUri = getFacebookRedirectUri(req);
+    const clientOrigin =
+      (req.query.origin as string) ||
+      (req.get('referer') ? new URL(req.get('referer')!).origin : '') ||
+      'https://ais-pre-pgjnqoxdcfw3ijl2wjjkjq-599030948704.europe-west3.run.app';
+
+    if (!FB_APP_ID) {
+      console.error('[Facebook OAuth Error] /auth/facebook: FACEBOOK_APP_ID is not configured');
+      res.status(400).send('FACEBOOK_APP_ID is not configured');
+      return;
+    }
+
+    const stateObj = {
+      origin: clientOrigin,
+      nonce: Math.random().toString(36).substring(2, 10),
+      timestamp: Date.now(),
+    };
+    const state = Buffer.from(JSON.stringify(stateObj)).toString('base64url');
+    const fbAuthUrl = `https://www.facebook.com/v19.0/dialog/oauth?client_id=${FB_APP_ID}&redirect_uri=${encodeURIComponent(
+      redirectUri
+    )}&scope=public_profile&response_type=code&state=${state}`;
+
+    console.log('[Facebook OAuth] /auth/facebook redirecting to Facebook dialog with redirect_uri:', redirectUri);
+    res.redirect(fbAuthUrl);
+  };
+
+  app.get('/auth/facebook', handleFacebookInit);
+  app.get('/auth/facebook/', handleFacebookInit);
+
+  const handleFacebookCallback = async (req: express.Request, res: express.Response) => {
+    const code = (req.query.code as string) || '';
+    const error = (req.query.error_description as string) || (req.query.error as string) || '';
+    const rawState = (req.query.state as string) || '';
+
+    let returnOrigin = 'https://ais-pre-pgjnqoxdcfw3ijl2wjjkjq-599030948704.europe-west3.run.app';
+    if (rawState) {
+      try {
+        const parsed = JSON.parse(Buffer.from(rawState, 'base64url').toString('utf8'));
+        if (parsed.origin && typeof parsed.origin === 'string' && parsed.origin.startsWith('https://')) {
+          returnOrigin = parsed.origin;
+        }
+      } catch {}
+    }
+
+    console.log('[Facebook OAuth Callback] Received callback. code present:', Boolean(code), 'error:', error || 'none', 'returnOrigin:', returnOrigin);
+
+    if (error || !code) {
+      const displayErr = error || 'لم يتم استلام رمز التحقق من فيسبوك';
+      console.error('[Facebook OAuth Callback Error] Facebook authorization error:', {
+        error: req.query.error,
+        error_code: req.query.error_code,
+        error_description: req.query.error_description,
+        error_reason: req.query.error_reason,
+      });
+
+      res.status(400).send(`
+        <!DOCTYPE html>
+        <html dir="rtl" lang="ar">
+        <head>
+          <meta charset="utf-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1.0">
+          <title>خطأ في تسجيل الدخول</title>
+          <style>
+            body { background: #140D08; color: #FCA5A5; font-family: system-ui, sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; padding: 16px; box-sizing: border-box; }
+            .card { background: #1E120A; border: 2px solid #EF4444; border-radius: 16px; padding: 24px; text-align: center; max-width: 380px; width: 100%; box-shadow: 0 10px 30px rgba(0,0,0,0.8); }
+            a { color: #FDE68A; text-decoration: underline; display: inline-block; margin-top: 12px; font-weight: bold; }
+          </style>
+        </head>
+        <body>
+          <div class="card">
+            <h2 style="color: #F87171; margin-top: 0;">تعذر تسجيل الدخول</h2>
+            <p>${displayErr}</p>
+            <p style="font-size: 12px; color: #94A3B8;">جاري العودة إلى اللعبة...</p>
+            <a href="${returnOrigin}">العودة إلى اللعبة الآن</a>
+          </div>
+          <script>
+            let handled = false;
+            if (window.opener && !window.opener.closed) {
+              try {
+                window.opener.postMessage({
+                  type: 'OAUTH_AUTH_ERROR',
+                  provider: 'facebook',
+                  error: ${JSON.stringify(displayErr)}
+                }, '*');
+                handled = true;
+                setTimeout(() => window.close(), 1500);
+              } catch(e) {
+                handled = false;
+              }
+            }
+            if (!handled) {
+              setTimeout(() => {
+                window.location.href = '${returnOrigin}/?login=error&error=' + encodeURIComponent(${JSON.stringify(displayErr)});
+              }, 2000);
+            }
+          </script>
+        </body>
+        </html>
+      `);
+      return;
+    }
+
+    try {
+      const redirectUri = getFacebookRedirectUri(req);
+      console.log('[Facebook OAuth Callback] Exchanging code for token with redirect_uri:', redirectUri);
+
+      const tokenUrl = `https://graph.facebook.com/v19.0/oauth/access_token?client_id=${FB_APP_ID}&redirect_uri=${encodeURIComponent(
+        redirectUri
+      )}&client_secret=${FB_APP_SECRET}&code=${encodeURIComponent(code)}`;
+
+      const tokenResp = await fetch(tokenUrl);
+      const tokenData = await tokenResp.json();
+
+      if (!tokenData.access_token) {
+        console.error('[Facebook OAuth Callback Error] Token exchange response failed:', {
+          httpStatus: tokenResp.status,
+          errorType: tokenData.error?.type,
+          errorCode: tokenData.error?.code,
+          errorSubcode: tokenData.error?.error_subcode,
+          errorMessage: tokenData.error?.message,
+          fbtraceId: tokenData.error?.fbtrace_id,
+        });
+        throw new Error(tokenData.error?.message || `Failed to exchange authorization code (Error ${tokenData.error?.code || tokenResp.status})`);
+      }
+
+      console.log('[Facebook OAuth Callback] Token exchange successful. Querying user profile from Graph API...');
+      // Request name, id, picture (public_profile permissions). Email optional if present
+      const profileUrl = `https://graph.facebook.com/me?fields=id,name,picture.width(200).height(200)&access_token=${tokenData.access_token}`;
+      const profResp = await fetch(profileUrl);
+      const fbData = await profResp.json();
+
+      if (!fbData.id) {
+        console.error('[Facebook OAuth Callback Error] Profile query failed:', {
+          httpStatus: profResp.status,
+          error: fbData.error,
+        });
+        throw new Error(fbData.error?.message || 'Failed to fetch Facebook user profile');
+      }
+
+      const fbId = fbData.id;
+      const fbName = fbData.name || 'لاعب فيسبوك';
+      const fbEmail = fbData.email || '';
+      const fbAvatar = fbData.picture?.data?.url || '👑';
+
+      console.log('[Facebook OAuth Callback Success] Successfully authenticated user ID:', fbId, 'Name:', fbName);
+
+      let matchedId = '';
+      for (const [id, prof] of userProfiles.entries()) {
+        if (prof.facebookId === fbId) {
+          matchedId = id;
+          break;
+        }
+      }
+
+      const playerId = matchedId || `fb-user-${fbId}`;
+      const existingUser = userProfiles.get(playerId);
+      const userProfile: UserProfile = {
+        id: playerId,
+        facebookId: fbId,
+        name: fbName,
+        email: fbEmail,
+        avatar: fbAvatar,
+        isFacebookAuth: true,
+        createdAt: existingUser?.createdAt || Date.now(),
+        lastLogin: Date.now(),
+        coins: existingUser?.coins ?? 5200,
+        gems: existingUser?.gems ?? 25000,
+        level: existingUser?.level ?? 15,
+        xp: existingUser?.xp ?? 24,
+      };
+
+      userProfiles.set(playerId, userProfile);
+      savePersistedUsers();
+
+      res.setHeader(
+        'Set-Cookie',
+        `moroccan_parchisi_user=${encodeURIComponent(
+          JSON.stringify({ id: playerId, name: fbName, avatar: fbAvatar, facebookId: fbId })
+        )}; Path=/; HttpOnly; SameSite=None; Secure; Max-Age=2592000`
+      );
+
+      res.send(`
+        <!DOCTYPE html>
+        <html dir="rtl" lang="ar">
+        <head>
+          <meta charset="utf-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1.0">
+          <title>تسجيل الدخول - فيسبوك</title>
+          <style>
+            body { background: #140D08; color: #FDE68A; font-family: system-ui, sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; padding: 16px; box-sizing: border-box; }
+            .card { background: #1E120A; border: 2px solid #D4AF37; border-radius: 16px; padding: 24px; text-align: center; max-width: 360px; width: 100%; box-shadow: 0 10px 30px rgba(0,0,0,0.8); }
+            .avatar { width: 68px; height: 68px; border-radius: 50%; border: 2px solid #D4AF37; margin: 0 auto 12px; object-fit: cover; }
+            a { color: #10B981; text-decoration: underline; display: inline-block; margin-top: 12px; font-weight: bold; }
+          </style>
+        </head>
+        <body>
+          <div class="card">
+            <img src="${fbAvatar}" alt="" class="avatar">
+            <h2 style="margin: 0 0 6px; color: #FFF;">مرحباً ${fbName}!</h2>
+            <p style="margin: 0; color: #10B981; font-weight: bold; font-size: 14px;">تم ربط حسابك بـ Facebook بنجاح 🇲🇦</p>
+            <p style="font-size: 12px; color: #FDE68A; opacity: 0.8; margin-top: 8px;">جاري إغلاق النافذة والعودة إلى الطاولة...</p>
+            <a href="${returnOrigin}/?login=success">العودة إلى طاولة اللعب</a>
+          </div>
+          <script>
+            const user = ${JSON.stringify(userProfile)};
+            // Immediately store in localStorage on this domain so mobile browsers retain session
+            try {
+              localStorage.setItem('moroccan_parchisi_fb_auth', 'true');
+              localStorage.setItem('moroccan_parchisi_fb_profile', JSON.stringify(user));
+              if (user.name) localStorage.setItem('moroccan_parchisi_name', user.name);
+              if (user.avatar) localStorage.setItem('moroccan_parchisi_avatar', user.avatar);
+              if (user.id) localStorage.setItem('moroccan_parchisi_player_id', user.id);
+            } catch (e) {
+              console.warn('LocalStorage save error:', e);
+            }
+
+            let notifiedOpener = false;
+            if (window.opener && !window.opener.closed) {
+              try {
+                window.opener.postMessage({
+                  type: 'OAUTH_AUTH_SUCCESS',
+                  provider: 'facebook',
+                  user: user
+                }, '*');
+                notifiedOpener = true;
+                setTimeout(() => window.close(), 600);
+              } catch (e) {
+                notifiedOpener = false;
+              }
+            }
+
+            // Fallback for iPhone Safari / mobile full window redirect
+            if (!notifiedOpener) {
+              setTimeout(() => {
+                window.location.href = '${returnOrigin}/?login=success';
+              }, 400);
+            }
+          </script>
+        </body>
+        </html>
+      `);
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : 'Unknown authentication error';
+      console.error('[Facebook OAuth Callback Exception]', errMsg, err);
+
+      res.status(500).send(`
+        <!DOCTYPE html>
+        <html dir="rtl" lang="ar">
+        <head>
+          <meta charset="utf-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1.0">
+          <title>خطأ في تسجيل الدخول</title>
+          <style>
+            body { background: #140D08; color: #FCA5A5; font-family: system-ui, sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; padding: 16px; box-sizing: border-box; }
+            .card { background: #1E120A; border: 2px solid #EF4444; border-radius: 16px; padding: 24px; text-align: center; max-width: 380px; width: 100%; box-shadow: 0 10px 30px rgba(0,0,0,0.8); }
+            a { color: #FDE68A; text-decoration: underline; display: inline-block; margin-top: 12px; font-weight: bold; }
+          </style>
+        </head>
+        <body>
+          <div class="card">
+            <h2 style="color: #F87171; margin-top: 0;">خطأ أثناء تسجيل الدخول</h2>
+            <p>${errMsg}</p>
+            <p style="font-size: 12px; color: #94A3B8;">جاري العودة إلى اللعبة...</p>
+            <a href="${returnOrigin}">العودة إلى اللعبة</a>
+          </div>
+          <script>
+            let notified = false;
+            if (window.opener && !window.opener.closed) {
+              try {
+                window.opener.postMessage({
+                  type: 'OAUTH_AUTH_ERROR',
+                  provider: 'facebook',
+                  error: ${JSON.stringify(errMsg)}
+                }, '*');
+                notified = true;
+                setTimeout(() => window.close(), 1500);
+              } catch(e) {
+                notified = false;
+              }
+            }
+            if (!notified) {
+              setTimeout(() => {
+                window.location.href = '${returnOrigin}/?login=error&error=' + encodeURIComponent(${JSON.stringify(errMsg)});
+              }, 2000);
+            }
+          </script>
+        </body>
+        </html>
+      `);
+    }
+  };
+
+  app.get('/auth/facebook/callback', handleFacebookCallback);
+  app.get('/auth/facebook/callback/', handleFacebookCallback);
+
+  app.post('/api/auth/facebook/demo-login', (req, res) => {
+    const { name, avatar, playerId } = req.body || {};
+    const id = playerId || `fb-demo-${Date.now()}`;
+    const cleanName = (name && String(name).trim()) || 'صديق فيسبوك المغربي';
+    const cleanAvatar = avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150';
+
+    const existing = userProfiles.get(id);
+    const user: UserProfile = {
+      id,
+      facebookId: `fb-demo-${Date.now().toString(36)}`,
+      name: cleanName,
+      email: 'player@facebook.morocco',
+      avatar: cleanAvatar,
+      isFacebookAuth: true,
+      createdAt: existing?.createdAt || Date.now(),
+      lastLogin: Date.now(),
+      coins: existing?.coins ?? 5200,
+      gems: existing?.gems ?? 25000,
+      level: existing?.level ?? 15,
+      xp: existing?.xp ?? 24,
+    };
+
+    userProfiles.set(id, user);
+    savePersistedUsers();
+
+    res.json({ success: true, user });
+  });
+
+  app.get('/api/auth/me', (req, res) => {
+    const playerId = (req.query.playerId as string) || '';
+    if (playerId) {
+      const user = getOrCreateUserProfile(playerId);
+      res.json({ user });
+      return;
+    }
+    res.json({ user: null });
+  });
+
+  // --- Authoritative Player Gem Balance API ---
+  app.get('/api/user/balance', async (req, res) => {
+    const playerId = (req.query.playerId as string) || '';
+    if (!playerId) {
+      res.status(400).json({ success: false, error: 'MISSING_PLAYER_ID' });
+      return;
+    }
+
+    if (IS_DEV_CONTAINER && PUBLIC_SHARED_URL && req.query.localOnly !== 'true') {
+      try {
+        const upstreamResp = await fetch(
+          `${PUBLIC_SHARED_URL}/api/user/balance?playerId=${encodeURIComponent(playerId)}`,
+          {
+            headers: {
+              Cookie: '__SECURE-aistudio_auth_token=one_token_to_rule_them_all',
+            },
+          }
+        );
+        const contentType = upstreamResp.headers.get('content-type') || '';
+        if (contentType.includes('application/json')) {
+          const data = await upstreamResp.json();
+          res.status(upstreamResp.status).json(data);
+          return;
+        }
+      } catch {
+        // Fall through to local lookup
+      }
+    }
+
+    const user = getOrCreateUserProfile(playerId);
+    res.json({
+      success: true,
+      playerId: user.id,
+      coins: user.coins,
+      gems: user.gems,
+      level: user.level,
+      xp: user.xp,
+    });
+  });
+
+  // Free refill / bonus claiming for testing purposes
+  app.post('/api/user/claim-test-gems', async (req, res) => {
+    const { playerId, amount } = req.body || {};
+    if (!playerId) {
+      res.status(400).json({ success: false, error: 'MISSING_PLAYER_ID' });
+      return;
+    }
+
+    if (IS_DEV_CONTAINER && PUBLIC_SHARED_URL && req.query.localOnly !== 'true') {
+      try {
+        const upstreamResp = await fetch(`${PUBLIC_SHARED_URL}/api/user/claim-test-gems`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Cookie: '__SECURE-aistudio_auth_token=one_token_to_rule_them_all',
+          },
+          body: JSON.stringify(req.body || {}),
+        });
+        const contentType = upstreamResp.headers.get('content-type') || '';
+        if (contentType.includes('application/json')) {
+          const data = await upstreamResp.json();
+          res.status(upstreamResp.status).json(data);
+          return;
+        }
+      } catch {
+        // Fall through to local
+      }
+    }
+
+    const user = getOrCreateUserProfile(playerId);
+    const addAmt = typeof amount === 'number' && amount > 0 ? Math.min(amount, 100000) : 5000;
+    user.gems += addAmt;
+    savePersistedUsers();
+    res.json({
+      success: true,
+      added: addAmt,
+      balance: { coins: user.coins, gems: user.gems, level: user.level, xp: user.xp },
+    });
+  });
+
+  // --- Authoritative Gem-Entry Table Entry API with Idempotency & Rollback ---
+  app.post('/api/table/enter', async (req, res) => {
+    if (IS_DEV_CONTAINER && PUBLIC_SHARED_URL && req.query.localOnly !== 'true') {
+      try {
+        const upstreamResp = await fetch(`${PUBLIC_SHARED_URL}/api/table/enter`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Cookie: '__SECURE-aistudio_auth_token=one_token_to_rule_them_all',
+          },
+          body: JSON.stringify(req.body || {}),
+        });
+        const contentType = upstreamResp.headers.get('content-type') || '';
+        if (contentType.includes('application/json')) {
+          const data = await upstreamResp.json();
+          res.status(upstreamResp.status).json(data);
+          return;
+        }
+      } catch {
+        // Fall through to local table entry if upstream unreachable
+      }
+    }
+
+    const {
+      playerId,
+      playerName,
+      avatar,
+      mode = 2,
+      gameModeType,
+      tableTierId = 'beginner',
+      gameVariant = 'classic',
+      transactionId,
+      roomCode,
+      turnDurationSeconds,
+    } = req.body || {};
+
+    const result = processPaidTableEntry({
+      playerId,
+      playerName,
+      avatar,
+      mode,
+      gameModeType,
+      tableTierId,
+      gameVariant,
+      transactionId,
+      roomCode,
+      turnDurationSeconds: turnDurationSeconds === 15 ? 15 : turnDurationSeconds === 30 ? 30 : undefined,
+    });
+
+    if (!result.success) {
+      res.status(result.error === 'INSUFFICIENT_GEMS' ? 402 : 400).json(result);
+      return;
+    }
+
+    res.json(result);
+  });
+
+  app.post('/api/auth/logout', (req, res) => {
+    const { playerId } = req.body || {};
+    if (playerId && userProfiles.has(playerId)) {
+      const u = userProfiles.get(playerId);
+      if (u) {
+        u.isFacebookAuth = false;
+        savePersistedUsers();
+      }
+    }
+    res.setHeader('Set-Cookie', 'moroccan_parchisi_user=; Path=/; HttpOnly; SameSite=None; Secure; Max-Age=0');
+    res.json({ success: true });
+  });
+
+  // --- Real User Data Deletion API (Public & Self-Service) ---
+  app.post('/api/user/delete-data', (req, res) => {
+    const { playerId, facebookId, email } = req.body || {};
+    let deletedCount = 0;
+    let resolvedFbId = facebookId;
+
+    const toDelete: string[] = [];
+    for (const [id, user] of userProfiles.entries()) {
+      const matchPlayer = Boolean(playerId && id === playerId);
+      const matchFb = Boolean(facebookId && user.facebookId === facebookId);
+      const matchEmail = Boolean(email && user.email && user.email.toLowerCase() === String(email).trim().toLowerCase());
+      if (matchPlayer || matchFb || matchEmail) {
+        toDelete.push(id);
+        if (user.facebookId) resolvedFbId = user.facebookId;
+      }
+    }
+
+    toDelete.forEach((id) => {
+      userProfiles.delete(id);
+      onlinePlayers.delete(id);
+      deletedCount++;
+    });
+
+    if (deletedCount > 0) {
+      savePersistedUsers();
+    }
+
+    const confirmationCode = `DEL-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+    const record: DeletionRecord = {
+      code: confirmationCode,
+      facebookId: resolvedFbId,
+      playerId: playerId || (toDelete[0] || 'manual-request'),
+      status: 'completed',
+      deletedAt: Date.now(),
+    };
+    deletionRequests.set(confirmationCode, record);
+    savePersistedDeletions();
+
+    res.setHeader('Set-Cookie', 'moroccan_parchisi_user=; Path=/; HttpOnly; SameSite=None; Secure; Max-Age=0');
+    res.json({
+      success: true,
+      confirmationCode,
+      deletedProfilesCount: deletedCount,
+      message: 'تم حذف حسابك وكافة البيانات الشخصية بنجاح.',
+    });
+  });
+
+  app.get('/api/user/delete-status/:code', (req, res) => {
+    const code = (req.params.code || '').trim();
+    const rec = deletionRequests.get(code);
+    if (rec) {
+      res.json({
+        found: true,
+        code: rec.code,
+        status: rec.status,
+        deletedAt: new Date(rec.deletedAt).toLocaleString(),
+      });
+      return;
+    }
+    res.json({ found: false });
+  });
+
+  // Meta / Facebook Platform Official Data Deletion Callback Webhook
+  app.post('/api/auth/facebook/data-deletion', (req, res) => {
+    const host = req.get('host') || '';
+    const proto = req.get('x-forwarded-proto') || req.protocol || 'https';
+    const baseUrl = `${proto}://${host}`;
+
+    let userId = (req.body?.user_id as string) || '';
+    const signedRequest = (req.body?.signed_request as string) || '';
+
+    if (signedRequest && !userId) {
+      try {
+        const parts = signedRequest.split('.');
+        if (parts.length === 2) {
+          const payload = Buffer.from(parts[1], 'base64url').toString('utf-8');
+          const data = JSON.parse(payload);
+          if (data.user_id) userId = data.user_id;
+        }
+      } catch (err) {
+        console.warn('Could not parse Facebook signed_request:', err);
+      }
+    }
+
+    let deleted = false;
+    for (const [id, user] of userProfiles.entries()) {
+      if (userId && user.facebookId === userId) {
+        userProfiles.delete(id);
+        onlinePlayers.delete(id);
+        deleted = true;
+      }
+    }
+    if (deleted) savePersistedUsers();
+
+    const confirmationCode = `FB-DEL-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+    const record: DeletionRecord = {
+      code: confirmationCode,
+      facebookId: userId || 'fb-user',
+      status: 'completed',
+      deletedAt: Date.now(),
+    };
+    deletionRequests.set(confirmationCode, record);
+    savePersistedDeletions();
+
+    res.json({
+      url: `${baseUrl}/delete-my-data?code=${confirmationCode}`,
+      confirmation_code: confirmationCode,
+    });
+  });
+
+  app.get('/api/room/:code', async (req, res) => {
+    const code = (req.params.code || '').trim().toUpperCase();
+    const requestPlayerId = ((req.query.playerId as string) || '').trim();
+
+    // If running inside ais-dev preview container, check the shared public container first
+    if (IS_DEV_CONTAINER && PUBLIC_SHARED_URL && req.query.localOnly !== 'true' && !rooms.has(code)) {
+      try {
+        const upstreamUrl = `${PUBLIC_SHARED_URL}/api/room/${encodeURIComponent(code)}${
+          requestPlayerId ? `?playerId=${encodeURIComponent(requestPlayerId)}` : ''
+        }`;
+        const upstreamResp = await fetch(upstreamUrl, {
+          headers: {
+            Cookie: '__SECURE-aistudio_auth_token=one_token_to_rule_them_all',
+          },
+        });
+        const contentType = upstreamResp.headers.get('content-type') || '';
+        if (contentType.includes('application/json')) {
+          const data = await upstreamResp.json();
+          res.status(upstreamResp.status).json(data);
+          return;
+        }
+      } catch {
+        // Fall through to local lookup if upstream fetch fails
+      }
+    }
+
+    const room = rooms.get(code);
+    if (!room) {
+      res.status(404).json({
+        exists: false,
+        errorDarija: 'كود الغرفة غير صحيح أو الغرفة غير موجودة! تأكد من الكود.',
+        errorMSA: 'كود الغرفة غير صحيح أو الغرفة غير موجودة! يرجى التأكد من الكود.',
+      });
+      return;
+    }
+    const humanCount = room.players.filter((p) => !p.isBot).length;
+    const isAlreadyInRoom = Boolean(
+      requestPlayerId && room.players.some((p) => p.playerId === requestPlayerId)
+    );
+    res.json({
+      exists: true,
+      roomCode: room.roomCode,
+      mode: room.mode,
+      gameModeType: room.gameModeType,
+      tableTier: room.tableTier,
+      status: room.status,
+      playerCount: humanCount,
+      maxPlayers: room.mode,
+      isFull: !isAlreadyInRoom && humanCount >= room.mode,
+      hostName: room.players.find((p) => p.isHost)?.name || 'المضيف',
+    });
+  });
+
+  // --- Secure Backend WebRTC TURN Credentials Generation API (Room-Authorized Players Only) ---
+  app.post('/api/voice/turn-credentials', async (req, res) => {
+    const rawRoomCode = (req.body?.roomCode || '').trim().toUpperCase();
+    const rawPlayerId = (req.body?.playerId || '').trim();
+
+    if (!rawRoomCode || !rawPlayerId) {
+      res.status(400).json({
+        success: false,
+        errorDarija: 'خاص كود الغرفة ومعرف اللاعب باش يتفعل الاتصال الصوتي.',
+        errorMSA: 'يرجى تحديد رمز الغرفة ومعرف اللاعب للحصول على بيانات الاتصال الصوتي.',
+      });
+      return;
+    }
+
+    // If running in ais-dev preview container and room is hosted on public shared container, proxy request
+    if (
+      IS_DEV_CONTAINER &&
+      PUBLIC_SHARED_URL &&
+      req.query.localOnly !== 'true' &&
+      !rooms.has(rawRoomCode)
+    ) {
+      try {
+        const upstreamResp = await fetch(`${PUBLIC_SHARED_URL}/api/voice/turn-credentials`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Cookie: '__SECURE-aistudio_auth_token=one_token_to_rule_them_all',
+          },
+          body: JSON.stringify(req.body || {}),
+        });
+        const contentType = upstreamResp.headers.get('content-type') || '';
+        if (contentType.includes('application/json')) {
+          const data = await upstreamResp.json();
+          res.status(upstreamResp.status).json(data);
+          return;
+        }
+      } catch {
+        // Fall through to local validation if upstream unreachable
+      }
+    }
+
+    const room = rooms.get(rawRoomCode);
+    const member = room?.players.find((p) => !p.isBot && p.playerId === rawPlayerId);
+    if (!room || !member) {
+      res.status(403).json({
+        success: false,
+        errorDarija: 'ما يمكنش تحصل على إعدادات الصوت حيت ماشي عضو فهاد الغرفة!',
+        errorMSA: 'غير مصرح لك بالحصول على إعدادات خادم الصوت خارج الغرفة.',
+      });
+      return;
+    }
+
+    const creds = await generateRoomTurnCredentials({
+      roomCode: rawRoomCode,
+      playerId: rawPlayerId,
+    });
+
+    res.json({
+      success: true,
+      roomCode: rawRoomCode,
+      playerId: rawPlayerId,
+      ...creds,
+    });
+  });
+
+  function broadcastRoomState(roomCode: string) {
+    const state = rooms.get(roomCode);
+    if (!state) return;
+    const legalMoves =
+      state.status === 'PLAYING' && (state.diceRoll !== null || state.pendingBonus > 0)
+        ? getValidMovesForCurrentState(state)
+        : [];
+    state.currentLegalMoves = legalMoves;
+    state.serverTimestamp = Date.now();
+    io.to(roomCode).emit('room_state', {
+      state,
+      legalMoves,
+      serverTimestamp: state.serverTimestamp,
+    });
+    savePersistedRooms();
+  }
+
+  const roomTurnTimers = new Map<string, NodeJS.Timeout>();
+  const roomBotTimers = new Map<string, NodeJS.Timeout>();
+  const roomMatchTimers = new Map<string, NodeJS.Timeout>();
+  const roomVoiceParticipants = new Map<string, Set<string>>();
+
+  function clearRoomBotTimer(roomCode: string) {
+    const existing = roomBotTimers.get(roomCode);
+    if (existing) {
+      clearTimeout(existing);
+      roomBotTimers.delete(roomCode);
+    }
+  }
+
+  function clearRoomMatchTimer(roomCode: string) {
+    const existing = roomMatchTimers.get(roomCode);
+    if (existing) {
+      clearTimeout(existing);
+      roomMatchTimers.delete(roomCode);
+    }
+  }
+
+  function handleMatchTimeExpired(roomCode: string) {
+    clearRoomMatchTimer(roomCode);
+    clearRoomTurnTimer(roomCode);
+    const state = rooms.get(roomCode);
+    if (!state || state.status !== 'PLAYING') return;
+
+    const outcome = resolveMatchByTimeLimit(state);
+    state.stateSeq = (state.stateSeq || 0) + 1;
+    io.to(roomCode).emit('match_time_expired', {
+      roomCode,
+      isDraw: outcome.isDraw,
+      winnerPlayerId: outcome.winnerPlayerId,
+      winnerName: outcome.winnerName,
+      breakdown: outcome.breakdown,
+    });
+    broadcastRoomState(roomCode);
+  }
+
+  function scheduleRoomMatchTimer(roomCode: string) {
+    clearRoomMatchTimer(roomCode);
+    const state = rooms.get(roomCode);
+    if (!state || state.status !== 'PLAYING') return;
+    if (!state.matchDurationSeconds || state.matchDurationSeconds <= 0 || !state.matchEndsAt) {
+      return;
+    }
+    const remainingMs = state.matchEndsAt - Date.now();
+    if (remainingMs <= 0) {
+      handleMatchTimeExpired(roomCode);
+      return;
+    }
+    const timer = setTimeout(() => {
+      handleMatchTimeExpired(roomCode);
+    }, remainingMs);
+    roomMatchTimers.set(roomCode, timer);
+  }
+
+  function removeVoiceParticipant(roomCode: string, playerId: string, socketId?: string) {
+    const normalized = (roomCode || '').trim().toUpperCase();
+    const set = roomVoiceParticipants.get(normalized);
+    if (set && set.has(playerId)) {
+      set.delete(playerId);
+      if (set.size === 0) {
+        roomVoiceParticipants.delete(normalized);
+      }
+      io.to(normalized).emit('voice_peer_left', {
+        roomCode: normalized,
+        playerId,
+        socketId,
+      });
+    }
+  }
+
+  function clearRoomTurnTimer(roomCode: string) {
+    const existing = roomTurnTimers.get(roomCode);
+    if (existing) {
+      clearTimeout(existing);
+      roomTurnTimers.delete(roomCode);
+    }
+  }
+
+  // Identify whether the active player is an actual AI BOT or a human player using player type and player ID
+  function isActualAiBotPlayer(player: PlayerSlot | undefined | null): boolean {
+    if (!player) return false;
+    return Boolean(
+      player.socketId === 'bot' ||
+      player.playerId?.startsWith('bot-') ||
+      player.playerId === 'bot'
+    );
+  }
+
+  function resetRoomTurnTimer(roomCode: string, shouldBroadcast: boolean = true) {
+    clearRoomTurnTimer(roomCode);
+    clearRoomBotTimer(roomCode);
+    const state = rooms.get(roomCode);
+    if (!state || state.status !== 'PLAYING') return;
+
+    const duration = state.rules?.turnDurationSeconds || state.turnDurationSeconds || 30;
+    state.turnStartTime = Date.now();
+    state.turnDurationSeconds = duration;
+    state.stateSeq = (state.stateSeq || 0) + 1;
+
+    const activeColor = getCurrentActiveColor(state);
+    const owner = getOwnerOfColor(state, activeColor);
+
+    if (shouldBroadcast) {
+      broadcastRoomState(roomCode);
+    }
+
+    if (!owner) return;
+
+    // Critical Rule 3 & 4:
+    // If the active player is an actual AI BOT, execute its move immediately when its turn begins.
+    // Do not wait for the countdown to expire.
+    if (isActualAiBotPlayer(owner)) {
+      const botTimer = setTimeout(() => {
+        executeBotTurnAction(roomCode, activeColor, owner.playerId);
+      }, 500);
+      roomBotTimers.set(roomCode, botTimer);
+    } else {
+      // Critical Rule 1 & 4:
+      // Normal human player: A real human player controls their own moves.
+      // The human has the full countdown time to play.
+      // Never execute a BOT move before the human’s timer expires.
+      const timer = setTimeout(() => {
+        handleHumanTurnTimeout(roomCode);
+      }, duration * 1000);
+      roomTurnTimers.set(roomCode, timer);
+    }
+  }
+
+  // Critical Rule 2:
+  // Human player who fails to play before timeout:
+  // When the human player’s countdown reaches exactly zero, automatically trigger the BOT to play on behalf of that inactive player.
+  function handleHumanTurnTimeout(roomCode: string, force: boolean = false) {
+    clearRoomTurnTimer(roomCode);
+    const state = rooms.get(roomCode);
+    if (!state || state.status !== 'PLAYING') return;
+
+    const activeColor = getCurrentActiveColor(state);
+    const owner = getOwnerOfColor(state, activeColor);
+    if (!owner) return;
+
+    // Strict Timing Verification:
+    // Never execute a BOT move before the human’s timer expires!
+    if (!force) {
+      const durationMs = (state.rules?.turnDurationSeconds || state.turnDurationSeconds || 30) * 1000;
+      const elapsedMs = Date.now() - (state.turnStartTime || 0);
+      const remainingMs = durationMs - elapsedMs;
+      // Allow at most 200ms grace for network latency, but refuse if seconds remain
+      if (remainingMs > 200) {
+        return;
+      }
+    }
+
+    // Prevent duplicate timeout events and race conditions
+    if (roomBotTimers.has(roomCode)) {
+      return;
+    }
+
+    const duration = state.turnDurationSeconds || 30;
+
+    owner.isBot = true;
+    if (!owner.name.includes('(آلي)')) {
+      owner.name = `${owner.name} (آلي)`;
+    }
+
+    state.lastAnnouncementDarija = `سالا وقت ${owner.name} (${duration} ثانية)! الروبوت كيلعب نيابة عنه.`;
+    state.lastAnnouncementMSA = `انتهى وقت ${owner.name} (${duration} ثانية)! يقوم الروبوت باللعب نيابة عنه.`;
+    state.history.unshift({
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      timestamp: Date.now(),
+      color: activeColor,
+      playerName: owner.name,
+      textDarija: state.lastAnnouncementDarija,
+      textMSA: state.lastAnnouncementMSA,
+      type: 'penalty',
+    });
+    if (state.history.length > 30) {
+      state.history.pop();
+    }
+    state.stateSeq = (state.stateSeq || 0) + 1;
+    broadcastRoomState(roomCode);
+
+    // The BOT must immediately select and execute one valid move.
+    // Do not wait for another countdown after the human’s time has expired.
+    // The BOT plays using the inactive human player’s color and available pawns.
+    executeBotTurnAction(roomCode, activeColor, owner.playerId);
+  }
+
+  // Unified BOT move executor: executes one valid move following all Moroccan rules
+  function executeBotTurnAction(roomCode: string, activeColor: PlayerColor, playerId: string) {
+    clearRoomBotTimer(roomCode);
+    clearRoomTurnTimer(roomCode);
+    const state = rooms.get(roomCode);
+    if (!state || state.status !== 'PLAYING') return;
+    if (getCurrentActiveColor(state) !== activeColor) return;
+
+    const owner = getOwnerOfColor(state, activeColor);
+    if (!owner) return;
+
+    // STEP 1: ROLL DICE IF NEEDED
+    if (state.diceRoll === null && state.pendingBonus === 0) {
+      const rollOutcome = executeDiceRoll(state);
+      io.to(roomCode).emit('dice_rolled_animated', {
+        rolled: rollOutcome.rolled,
+        color: activeColor,
+        playerId: owner.playerId,
+      });
+      broadcastRoomState(roomCode);
+
+      // A) 3 sixes penalty or auto-passed with no moves
+      if (rollOutcome.autoPassedTurn) {
+        const passTimer = setTimeout(() => {
+          roomBotTimers.delete(roomCode);
+          const s2 = rooms.get(roomCode);
+          if (!s2 || s2.status !== 'PLAYING') return;
+          if (!rollOutcome.threeSixesPenaltyTriggered) {
+            advanceTurnToNextColor(s2);
+          }
+          // After completing the automatic move, advance to next player and start fresh countdown
+          resetRoomTurnTimer(roomCode, true);
+        }, 1100);
+        roomBotTimers.set(roomCode, passTimer);
+        return;
+      }
+
+      // B) Extra roll on 6 with 0 legal moves
+      if (rollOutcome.legalMoves.length === 0 && !rollOutcome.autoPassedTurn) {
+        const extraTimer = setTimeout(() => {
+          roomBotTimers.delete(roomCode);
+          const sExtra = rooms.get(roomCode);
+          if (!sExtra || sExtra.status !== 'PLAYING') return;
+          resetRoomTurnTimer(roomCode, true);
+        }, 1100);
+        roomBotTimers.set(roomCode, extraTimer);
+        return;
+      }
+    }
+
+    // STEP 2: SELECT AND EXECUTE VALID MOVE
+    const moveTimer = setTimeout(() => {
+      roomBotTimers.delete(roomCode);
+      const s3 = rooms.get(roomCode);
+      if (!s3 || s3.status !== 'PLAYING') return;
+      if (getCurrentActiveColor(s3) !== activeColor) return;
+
+      const legalMoves = getValidMovesForCurrentState(s3);
+      if (legalMoves.length === 0) {
+        advanceTurnToNextColor(s3);
+        resetRoomTurnTimer(roomCode, true);
+        return;
+      }
+
+      // Tangier Move Priority:
+      // 1. Mandatory exits on 5
+      // 2. Mandatory Mchdoudeen stack moves on safe squares (on 6)
+      // 3. Captures (awards +20 bonus)
+      // 4. Goals (awards +10 bonus)
+      // 5. Furthest pawn progress
+      const exitMoves = legalMoves.filter((m) => m.isExitMove);
+      const captureMoves = legalMoves.filter((m) => m.isCaptureMove);
+      const goalMoves = legalMoves.filter((m) => m.isGoalEntry);
+      const sortedMoves = [...legalMoves].sort((a, b) => (b.to || 0) - (a.to || 0));
+
+      const chosen =
+        exitMoves[0] ||
+        captureMoves[0] ||
+        goalMoves[0] ||
+        sortedMoves[0];
+
+      const botMoveColor = chosen.color || activeColor;
+      const moveRes = executePawnMove(s3, botMoveColor, chosen.pawnIndex, chosen.to);
+      if (moveRes.success) {
+        const pawnName =
+          s3.pawnNames?.[`${botMoveColor}-${chosen.pawnIndex}`] ||
+          getOwnerOfColor(s3, botMoveColor)?.name ||
+          '';
+        io.to(roomCode).emit('pawn_move_animated', {
+          color: botMoveColor,
+          pawnIndex: chosen.pawnIndex,
+          pawnName,
+          from: moveRes.fromPos,
+          to: moveRes.toPos,
+          path: moveRes.movedPath || [moveRes.toPos || 0],
+          releasedPawnIndices: moveRes.releasedPawnIndices,
+          captured: moveRes.captured,
+          goalReached: moveRes.goalReached,
+        });
+      }
+
+      if (s3.winnerPlayerId !== null || (s3.status as string) === 'FINISHED') {
+        clearRoomTurnTimer(roomCode);
+        clearRoomMatchTimer(roomCode);
+        clearRoomBotTimer(roomCode);
+        broadcastRoomState(roomCode);
+      } else {
+        // Advance to next player or extra turn correctly
+        resetRoomTurnTimer(roomCode, true);
+      }
+    }, 700);
+    roomBotTimers.set(roomCode, moveTimer);
+  }
+
+  io.on('connection', (socket) => {
+    // When running in the ais-dev preview container, relay multiplayer events to the
+    // public Shared App container (ais-pre) so rooms created in preview or on external
+    // phones are shared in one unified room space.
+    if (
+      IS_DEV_CONTAINER &&
+      PUBLIC_SHARED_URL &&
+      socket.handshake.query?.localOnly !== 'true'
+    ) {
+      const upstream = createClientSocket(PUBLIC_SHARED_URL, {
+        path: '/api/socket',
+        transports: ['polling', 'websocket'],
+        extraHeaders: {
+          Cookie: '__SECURE-aistudio_auth_token=one_token_to_rule_them_all',
+        },
+      });
+
+      const clientToServerEvents = [
+        'create_room',
+        'enter_paid_table',
+        'get_player_balance',
+        'join_room',
+        'pick_color',
+        'update_rules',
+        'update_match_time',
+        'confirm_match_ready',
+        'start_game',
+        'roll_dice',
+        'move_pawn',
+        'apply_test_scenario',
+        'restart_game',
+        'leave_room',
+        'send_reaction',
+        'send_chat',
+        'update_profile',
+        'voice_join',
+        'voice_leave',
+        'voice_signal',
+        'voice_speaking_status',
+        'voice_request_ice_servers',
+        'player_presence',
+        'get_online_players',
+        'send_friend_invite',
+        'respond_friend_invite',
+        'cancel_friend_invite',
+      ];
+
+      const serverToClientEvents = [
+        'room_state',
+        'room_joined_ack',
+        'room_error',
+        'match_time_expired',
+        'table_entered',
+        'table_entry_error',
+        'player_balance_updated',
+        'player_reaction',
+        'chat_message',
+        'profile_updated',
+        'voice_peers',
+        'voice_ice_servers',
+        'voice_peer_joined',
+        'voice_peer_left',
+        'voice_signal',
+        'voice_speaking_status',
+        'voice_error',
+        'dice_rolled_animated',
+        'pawn_move_animated',
+        'online_players_list',
+        'incoming_friend_invite',
+        'friend_invite_result',
+        'friend_invite_cancelled',
+        'friend_invite_sent_ack',
+        'friend_invite_accepted_join',
+      ];
+
+      for (const evt of clientToServerEvents) {
+        socket.on(evt, (payload: unknown) => {
+          upstream.emit(evt, payload);
+        });
+      }
+
+      for (const evt of serverToClientEvents) {
+        upstream.on(evt, (payload: unknown) => {
+          socket.emit(evt, payload);
+        });
+      }
+
+      socket.on('disconnect', () => {
+        upstream.disconnect();
+      });
+
+      return;
+    }
+
+    let currentRoomCode: string | null = null;
+    let currentPlayerId: string | null = null;
+
+    const provisionAndEmitTurnCredentials = async (targetRoomCode: string, targetPlayerId: string) => {
+      try {
+        const creds = await generateRoomTurnCredentials({
+          roomCode: targetRoomCode,
+          playerId: targetPlayerId,
+        });
+        socket.emit('voice_ice_servers', {
+          roomCode: targetRoomCode,
+          playerId: targetPlayerId,
+          ...creds,
+        });
+        return creds;
+      } catch {
+        return null;
+      }
+    };
+
+    const broadcastOnlinePlayers = () => {
+      const now = Date.now();
+      const list = Array.from(onlinePlayers.values()).filter((p) => now - p.lastSeen < 120000);
+      io.emit('online_players_list', list);
+    };
+
+    // 0. Online Presence & Player Status Tracking
+    socket.on(
+      'player_presence',
+      (data: {
+        playerId: string;
+        name: string;
+        avatar: string;
+        facebookId?: string;
+        isFacebookAuth?: boolean;
+        currentRoomCode?: string;
+        inGame?: boolean;
+      }) => {
+        if (!data?.playerId) return;
+        currentPlayerId = data.playerId;
+        const status: 'online' | 'in_room' | 'in_game' = data.inGame
+          ? 'in_game'
+          : data.currentRoomCode
+          ? 'in_room'
+          : 'online';
+
+        onlinePlayers.set(data.playerId, {
+          playerId: data.playerId,
+          socketId: socket.id,
+          name: (data.name && String(data.name).trim()) || 'لاعب بارشيسي',
+          avatar: data.avatar || '👑',
+          facebookId: data.facebookId,
+          isFacebookAuth: Boolean(data.isFacebookAuth),
+          currentRoomCode: data.currentRoomCode,
+          status,
+          lastSeen: Date.now(),
+        });
+
+        broadcastOnlinePlayers();
+      }
+    );
+
+    socket.on('get_online_players', () => {
+      const now = Date.now();
+      const list = Array.from(onlinePlayers.values()).filter((p) => now - p.lastSeen < 120000);
+      socket.emit('online_players_list', list);
+    });
+
+    // 0b. Send Friend Invitation
+    socket.on(
+      'send_friend_invite',
+      (data: {
+        toPlayerId: string;
+        fromPlayerId: string;
+        fromPlayerName: string;
+        fromPlayerAvatar: string;
+        roomCode: string;
+        mode?: number;
+      }) => {
+        if (!data?.toPlayerId || !data?.roomCode) return;
+        const target = onlinePlayers.get(data.toPlayerId);
+        const inviteId = `inv-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
+
+        const invite: PendingInvite = {
+          inviteId,
+          fromPlayerId: data.fromPlayerId,
+          fromPlayerName: data.fromPlayerName || 'صديقك',
+          fromPlayerAvatar: data.fromPlayerAvatar || '👑',
+          toPlayerId: data.toPlayerId,
+          roomCode: data.roomCode,
+          mode: data.mode || 4,
+          timestamp: Date.now(),
+          status: 'pending',
+        };
+
+        pendingInvites.set(inviteId, invite);
+
+        // Notify target player if currently online
+        if (target?.socketId) {
+          io.to(target.socketId).emit('incoming_friend_invite', invite);
+        }
+
+        // Acknowledge sender
+        socket.emit('friend_invite_sent_ack', {
+          inviteId,
+          toPlayerId: data.toPlayerId,
+          status: target ? 'delivered' : 'queued',
+        });
+      }
+    );
+
+    // 0c. Respond to Friend Invitation (Accept or Decline)
+    socket.on(
+      'respond_friend_invite',
+      (data: {
+        inviteId: string;
+        accept: boolean;
+        responderName?: string;
+      }) => {
+        const invite = pendingInvites.get(data.inviteId);
+        if (!invite) return;
+
+        invite.status = data.accept ? 'accepted' : 'declined';
+        const sender = onlinePlayers.get(invite.fromPlayerId);
+
+        if (sender?.socketId) {
+          io.to(sender.socketId).emit('friend_invite_result', {
+            inviteId: invite.inviteId,
+            fromPlayerId: invite.fromPlayerId,
+            toPlayerId: invite.toPlayerId,
+            targetPlayerName: data.responderName || 'الصديق',
+            accept: data.accept,
+            roomCode: invite.roomCode,
+          });
+        }
+
+        // If accepted, direct responder client to join room directly
+        if (data.accept) {
+          socket.emit('friend_invite_accepted_join', {
+            roomCode: invite.roomCode,
+          });
+        }
+      }
+    );
+
+    // 0d. Cancel Friend Invitation
+    socket.on('cancel_friend_invite', (data: { inviteId: string; toPlayerId?: string }) => {
+      const invite = pendingInvites.get(data.inviteId);
+      if (invite) {
+        invite.status = 'cancelled';
+        const target = onlinePlayers.get(invite.toPlayerId);
+        if (target?.socketId) {
+          io.to(target.socketId).emit('friend_invite_cancelled', {
+            inviteId: invite.inviteId,
+          });
+        }
+      }
+    });
+
+    // 0e. Authoritative Player Gem Balance Request
+    socket.on('get_player_balance', ({ playerId }: { playerId: string }) => {
+      if (!playerId) return;
+      const user = getOrCreateUserProfile(playerId);
+      socket.emit('player_balance_updated', {
+        playerId: user.id,
+        coins: user.coins,
+        gems: user.gems,
+        level: user.level,
+        xp: user.xp,
+      });
+    });
+
+    // 0f. Authoritative Paid Table Entry Socket Event
+    socket.on(
+      'enter_paid_table',
+      ({
+        playerId,
+        playerName,
+        avatar,
+        mode = 2,
+        tableTierId = 'beginner',
+        gameVariant = 'classic',
+        transactionId,
+        roomCode,
+        turnDurationSeconds,
+      }: {
+        playerId: string;
+        playerName?: string;
+        avatar?: string;
+        mode: 2 | 3 | 4;
+        tableTierId: TableTierId;
+        gameVariant?: GameVariant;
+        transactionId?: string;
+        roomCode?: string;
+        turnDurationSeconds?: 15 | 30;
+      }) => {
+        const result = processPaidTableEntry({
+          playerId,
+          playerName,
+          avatar,
+          mode,
+          tableTierId,
+          gameVariant,
+          transactionId,
+          roomCode,
+          socketId: socket.id,
+          turnDurationSeconds: turnDurationSeconds === 15 ? 15 : turnDurationSeconds === 30 ? 30 : undefined,
+        });
+
+        if (!result.success) {
+          socket.emit('table_entry_error', result);
+          return;
+        }
+
+        currentRoomCode = result.roomCode!;
+        currentPlayerId = playerId;
+        socket.join(result.roomCode!);
+
+        socket.emit('table_entered', result);
+        socket.emit('player_balance_updated', {
+          playerId,
+          ...result.balance,
+        });
+
+        broadcastRoomState(result.roomCode!);
+        void provisionAndEmitTurnCredentials(result.roomCode!, playerId);
+      }
+    );
+
+    // 1. Create a Room
+    socket.on(
+      'create_room',
+      ({
+        playerId,
+        playerName,
+        avatar,
+        mode,
+        customRules,
+        tableTier,
+        entryFee,
+        gameVariant,
+      }: {
+        playerId: string;
+        playerName: string;
+        avatar?: string;
+        mode: 2 | 3 | 4;
+        customRules?: Partial<MoroccanRulesConfig>;
+        tableTier?: string;
+        entryFee?: number;
+        gameVariant?: string;
+      }) => {
+        const roomCode = generateRoomCode();
+        const gameMode = (mode === 2 ? 2 : mode === 3 ? 3 : 4) as 2 | 3 | 4;
+        const resolvedModeType: GameModeType | undefined =
+          gameMode === 2 ? '1v1_classic' : gameMode === 3 ? '3p_guard' : '4p_ffa';
+        const state = createInitialGameState(
+          roomCode,
+          playerId,
+          socket.id,
+          playerName?.trim() || 'اللاعب 1',
+          gameMode,
+          customRules,
+          resolvedModeType
+        );
+
+        if (tableTier) state.tableTier = tableTier;
+        if (entryFee) state.entryFee = entryFee;
+        if (gameVariant) state.gameVariant = gameVariant;
+
+        if (state.players[0] && avatar) {
+          state.players[0].avatar = avatar;
+        }
+
+        rooms.set(roomCode, state);
+        currentRoomCode = roomCode;
+        currentPlayerId = playerId;
+        socket.join(roomCode);
+
+        broadcastRoomState(roomCode);
+        void provisionAndEmitTurnCredentials(roomCode, playerId);
+      }
+    );
+
+    // 2. Join or Reconnect to a Room
+    socket.on(
+      'join_room',
+      ({
+        roomCode,
+        playerId,
+        playerName,
+        avatar,
+        preferredColor,
+      }: {
+        roomCode: string;
+        playerId: string;
+        playerName: string;
+        avatar?: string;
+        preferredColor?: PlayerColor;
+      }) => {
+        const normalizedCode = (roomCode || '').trim().toUpperCase();
+        const state = rooms.get(normalizedCode);
+
+        if (!state) {
+          socket.emit('room_error', {
+            errorDarija: 'هاد الكود ديال الغرفة ما كاينش! تأكد من الكود.',
+            errorMSA: 'رمز الغرفة غير موجود! يرجى التأكد من الرمز.',
+          });
+          return;
+        }
+
+        // Check if this player is reconnecting
+        const existingPlayer = state.players.find((p) => p.playerId === playerId);
+        if (existingPlayer) {
+          existingPlayer.socketId = socket.id;
+          existingPlayer.connected = true;
+          if (existingPlayer.isBot) {
+            existingPlayer.isBot = false;
+            existingPlayer.name = existingPlayer.name.replace(/ \(آلي\)$/, '');
+          }
+          if (playerName?.trim()) {
+            existingPlayer.name = playerName.trim();
+          }
+          if (avatar) {
+            existingPlayer.avatar = avatar;
+          }
+          currentRoomCode = normalizedCode;
+          currentPlayerId = playerId;
+          socket.join(normalizedCode);
+          socket.emit('room_joined_ack', {
+            success: true,
+            roomCode: normalizedCode,
+            status: state.status,
+            mode: state.mode,
+            gameModeType: state.gameModeType,
+            tableTier: state.tableTier,
+          });
+          broadcastRoomState(normalizedCode);
+          void provisionAndEmitTurnCredentials(normalizedCode, playerId);
+          return;
+        }
+
+        // Otherwise new player joining
+        const maxHumanPlayers = state.mode;
+        const humanPlayers = state.players.filter((p) => !p.isBot);
+        if (humanPlayers.length >= maxHumanPlayers) {
+          socket.emit('room_error', {
+            errorDarija: 'الغرفة عامرة! ما بقاتش بلاصة خاوية.',
+            errorMSA: 'الغرفة ممتلئة! لا توجد مقاعد شاغرة.',
+          });
+          return;
+        }
+
+        // Check if there is a non-guard bot slot we can replace
+        const botSlotIdx = state.players.findIndex(
+          (p) => p.isBot && p.playerId !== 'guard-bot'
+        );
+        if (botSlotIdx !== -1) {
+          state.players[botSlotIdx] = {
+            playerId,
+            socketId: socket.id,
+            name: playerName?.trim() || `اللاعب ${botSlotIdx + 1}`,
+            avatar: avatar || '👑',
+            assignedColors: state.players[botSlotIdx].assignedColors,
+            connected: true,
+            isHost: false,
+            isBot: false,
+            isReady: state.status !== 'WAITING',
+            capturesCount: state.players[botSlotIdx].capturesCount,
+          };
+          currentRoomCode = normalizedCode;
+          currentPlayerId = playerId;
+          socket.join(normalizedCode);
+          socket.emit('room_joined_ack', {
+            success: true,
+            roomCode: normalizedCode,
+            status: state.status,
+            mode: state.mode,
+            gameModeType: state.gameModeType,
+            tableTier: state.tableTier,
+          });
+          broadcastRoomState(normalizedCode);
+          void provisionAndEmitTurnCredentials(normalizedCode, playerId);
+          return;
+        }
+
+        let assignedColors: PlayerColor[] = [];
+        if (isOneVsOneEightPawnMode(state)) {
+          const p1UsesTeam1 =
+            state.players[0]?.assignedColors?.some((c) => ONE_VS_ONE_TEAM_1_COLORS.includes(c)) ?? true;
+          assignedColors = p1UsesTeam1 ? [...ONE_VS_ONE_TEAM_2_COLORS] : [...ONE_VS_ONE_TEAM_1_COLORS];
+        } else if (state.mode === 2) {
+          const pairings = getAllocatedColorsForTwoPlayers(state.rules.twoPlayerPairing);
+          const p1Primary = state.players[0]?.assignedColors?.[0];
+          const p1Pair = p1Primary ? pairings.find((pair) => pair.includes(p1Primary)) : pairings[0];
+          const otherPair = pairings.find((pair) => pair !== p1Pair) || pairings[1];
+          assignedColors = otherPair;
+        } else {
+          const takenColors = new Set(state.players.flatMap((p) => p.assignedColors));
+          if (preferredColor && !takenColors.has(preferredColor)) {
+            assignedColors = [preferredColor];
+          } else {
+            const available = PLAYER_ORDER.find((c) => !takenColors.has(c)) || 'yellow';
+            assignedColors = [available];
+          }
+        }
+
+        state.players.push({
+          playerId,
+          socketId: socket.id,
+          name: playerName?.trim() || `اللاعب ${humanPlayers.length + 1}`,
+          avatar: avatar || '👑',
+          assignedColors,
+          connected: true,
+          isHost: false,
+          isReady: false,
+          capturesCount: 0,
+        });
+
+        currentRoomCode = normalizedCode;
+        currentPlayerId = playerId;
+        socket.join(normalizedCode);
+
+        state.lastAnnouncementDarija = `${playerName || 'لاعب جديد'} دخل للغرفة!`;
+        state.lastAnnouncementMSA = `انضم ${playerName || 'لاعب جديد'} إلى الغرفة!`;
+
+        socket.emit('room_joined_ack', {
+          success: true,
+          roomCode: normalizedCode,
+          status: state.status,
+          mode: state.mode,
+          gameModeType: state.gameModeType,
+          tableTier: state.tableTier,
+        });
+        broadcastRoomState(normalizedCode);
+        void provisionAndEmitTurnCredentials(normalizedCode, playerId);
+      }
+    );
+
+    // 2b. Pick or Change Player Color (In WAITING state)
+    socket.on(
+      'pick_color',
+      ({
+        roomCode,
+        playerId,
+        color,
+      }: {
+        roomCode: string;
+        playerId: string;
+        color: PlayerColor;
+      }) => {
+        const normalized = (roomCode || '').trim().toUpperCase();
+        const state = rooms.get(normalized);
+        if (!state || state.status !== 'WAITING') return;
+        const player = state.players.find((p) => p.playerId === playerId);
+        if (!player) return;
+
+        const takenColors = new Set(
+          state.players
+            .filter((p) => p.playerId !== playerId)
+            .flatMap((p) => (state.mode === 2 && !isOneVsOneEightPawnMode(state) ? [p.assignedColors[0]] : p.assignedColors))
+        );
+
+        if (takenColors.has(color)) {
+          socket.emit('room_error', {
+            errorDarija: 'هاد اللون مأخوذ ديجا من طرف لاعب آخر! اختار لون آخر.',
+            errorMSA: 'هذا اللون مأخوذ بالفعل من لاعب آخر! اختر لوناً آخر.',
+          });
+          return;
+        }
+
+        if (isOneVsOneEightPawnMode(state)) {
+          const pickedTeam1 = ONE_VS_ONE_TEAM_1_COLORS.includes(color);
+          player.assignedColors = pickedTeam1
+            ? [...ONE_VS_ONE_TEAM_1_COLORS]
+            : [...ONE_VS_ONE_TEAM_2_COLORS];
+          const otherPlayer = state.players.find((p) => p.playerId !== playerId);
+          if (otherPlayer) {
+            otherPlayer.assignedColors = pickedTeam1
+              ? [...ONE_VS_ONE_TEAM_2_COLORS]
+              : [...ONE_VS_ONE_TEAM_1_COLORS];
+          }
+        } else if (state.mode === 2) {
+          const pairings = getAllocatedColorsForTwoPlayers(state.rules.twoPlayerPairing);
+          const chosenPair = pairings.find((pair) => pair.includes(color)) || [color];
+          const otherPair = pairings.find((pair) => !pair.includes(color)) || pairings[0];
+
+          player.assignedColors = [color, ...chosenPair.filter((c) => c !== color)];
+
+          const otherPlayer = state.players.find((p) => p.playerId !== playerId);
+          if (otherPlayer) {
+            const currentOtherPrimary = otherPlayer.assignedColors[0];
+            if (currentOtherPrimary && otherPair.includes(currentOtherPrimary)) {
+              otherPlayer.assignedColors = [
+                currentOtherPrimary,
+                ...otherPair.filter((c) => c !== currentOtherPrimary),
+              ];
+            } else {
+              otherPlayer.assignedColors = otherPair;
+            }
+          }
+        } else {
+          player.assignedColors = [color];
+        }
+
+        broadcastRoomState(normalized);
+      }
+    );
+
+    // 3. Update Room Rules or Mode (Host only while WAITING or anytime for rule tweaking)
+    socket.on(
+      'update_rules',
+      ({
+        roomCode,
+        playerId,
+        mode,
+        rules,
+      }: {
+        roomCode: string;
+        playerId: string;
+        mode?: 2 | 4;
+        rules?: Partial<MoroccanRulesConfig>;
+      }) => {
+        const state = rooms.get(roomCode);
+        if (!state) return;
+        const player = state.players.find((p) => p.playerId === playerId);
+        if (!player || !player.isHost) return;
+
+        // Lock settings once match is playing or finished
+        if (state.status !== 'WAITING') {
+          socket.emit('room_error', {
+            errorDarija: 'القواعد مقفولة حيت الماتش ديجا بادي!',
+            errorMSA: 'تم قفل الإعدادات لأن المباراة بدأت بالفعل!',
+          });
+          return;
+        }
+
+        if (rules) {
+          state.rules = {
+            ...state.rules,
+            ...rules,
+            allowedExitRolls: [5],
+            exitRollRequired: 5,
+          };
+          if (rules.turnDurationSeconds) {
+            const dur = Number(rules.turnDurationSeconds) === 15 ? 15 : 30;
+            state.turnDurationSeconds = dur;
+            state.rules.turnDurationSeconds = dur;
+          }
+        }
+
+        if (mode && state.status === 'WAITING' && (mode === 2 || mode === 4)) {
+          state.mode = mode;
+          // Reassign colors based on mode
+          if (mode === 2) {
+            state.gameModeType = '1v1_classic';
+            state.players = state.players.slice(0, 2);
+            if (state.players[0]) state.players[0].assignedColors = [...ONE_VS_ONE_TEAM_1_COLORS];
+            if (state.players[1]) state.players[1].assignedColors = [...ONE_VS_ONE_TEAM_2_COLORS];
+          } else {
+            state.gameModeType = '4p_ffa';
+            state.matchDurationSeconds = null;
+            state.matchStartedAt = null;
+            state.matchEndsAt = null;
+            state.players.forEach((p, idx) => {
+              p.assignedColors = [PLAYER_ORDER[idx]];
+            });
+          }
+        } else if (state.mode === 2 && rules?.twoPlayerPairing && state.status === 'WAITING') {
+          if (isOneVsOneEightPawnMode(state)) {
+            if (state.players[0]) state.players[0].assignedColors = [...ONE_VS_ONE_TEAM_1_COLORS];
+            if (state.players[1]) state.players[1].assignedColors = [...ONE_VS_ONE_TEAM_2_COLORS];
+          } else {
+            const pairings = getAllocatedColorsForTwoPlayers(state.rules.twoPlayerPairing);
+            if (state.players[0]) state.players[0].assignedColors = pairings[0];
+            if (state.players[1]) state.players[1].assignedColors = pairings[1];
+          }
+        }
+
+        broadcastRoomState(roomCode);
+      }
+    );
+
+    // 3a. Pre-Game Individual Per-Turn Timer Selection (15s or 30s)
+    socket.on(
+      'update_turn_duration',
+      ({
+        roomCode,
+        playerId,
+        turnDurationSeconds,
+      }: {
+        roomCode: string;
+        playerId: string;
+        turnDurationSeconds: 15 | 30;
+      }) => {
+        const normalizedCode = (roomCode || '').trim().toUpperCase();
+        const state = rooms.get(normalizedCode);
+        if (!state) return;
+        const player = state.players.find((p) => p.playerId === playerId);
+        if (!player || !player.isHost) {
+          socket.emit('room_error', {
+            errorDarija: 'غير منشئ الغرفة (المضيف) يقدر يبدل وقت الدور!',
+            errorMSA: 'فقط مضيف الغرفة يمكنه تعديل إعدادات مدة الدور!',
+          });
+          return;
+        }
+
+        if (state.status !== 'WAITING') {
+          socket.emit('room_error', {
+            errorDarija: 'وقت الدور مقفول حيت الماتش ديجا بادي!',
+            errorMSA: 'تم قفل إعدادات مدة الدور لأن المباراة بدأت بالفعل!',
+          });
+          return;
+        }
+
+        const validDuration: 15 | 30 = Number(turnDurationSeconds) === 15 ? 15 : 30;
+        state.turnDurationSeconds = validDuration;
+        state.rules.turnDurationSeconds = validDuration;
+
+        state.lastAnnouncementDarija = `المضيف حدد وقت الدور فـ: ${validDuration} ثانية لكل دور.`;
+        state.lastAnnouncementMSA = `حدد المضيف مدة الدور: ${validDuration} ثانية لكل دور.`;
+
+        broadcastRoomState(normalizedCode);
+      }
+    );
+
+    // 3b. Pre-Game Match Time Settings (Host only while WAITING, exclusive to 1v1 mode)
+    socket.on(
+      'update_match_time',
+      ({
+        roomCode,
+        playerId,
+        matchDurationSeconds,
+      }: {
+        roomCode: string;
+        playerId: string;
+        matchDurationSeconds: number | null;
+      }) => {
+        const normalizedCode = (roomCode || '').trim().toUpperCase();
+        const state = rooms.get(normalizedCode);
+        if (!state) return;
+        const player = state.players.find((p) => p.playerId === playerId);
+        if (!player || !player.isHost) {
+          socket.emit('room_error', {
+            errorDarija: 'غير منشئ الغرفة (المضيف) يقدر يبدل وقت اللعب!',
+            errorMSA: 'فقط مضيف الغرفة يمكنه تعديل إعدادات وقت اللعب!',
+          });
+          return;
+        }
+
+        if (state.status !== 'WAITING') {
+          socket.emit('room_error', {
+            errorDarija: 'وقت اللعب مقفول حيت الماتش ديجا بادي!',
+            errorMSA: 'تم قفل إعدادات وقت اللعب لأن المباراة بدأت بالفعل!',
+          });
+          return;
+        }
+
+        if (!isMatchTimerAllowedForMode(state, matchDurationSeconds)) {
+          socket.emit('room_error', {
+            errorDarija: 'إعدادات وقت اللعب (10، 15، 30 ثانية) خاصة بطور 1 ضد 1 فقط!',
+            errorMSA: 'إعدادات مؤقت المباراة (10 و15 و30 ثانية) مخصصة لوضع 1 ضد 1 فقط!',
+          });
+          return;
+        }
+
+        let normalizedDuration: number | null = null;
+        if (
+          matchDurationSeconds !== null &&
+          matchDurationSeconds !== undefined &&
+          Number(matchDurationSeconds) > 0
+        ) {
+          normalizedDuration = Math.max(10, Math.min(7200, Math.round(Number(matchDurationSeconds))));
+        }
+
+        state.matchDurationSeconds = normalizedDuration;
+        state.matchStartedAt = null;
+        state.matchEndsAt = null;
+
+        // Reset non-host human readiness so neither player can secretly change duration after confirmation
+        state.players.forEach((p) => {
+          if (p.isHost || p.isBot) {
+            p.isReady = true;
+          } else {
+            p.isReady = false;
+          }
+        });
+
+        const labelAr =
+          normalizedDuration === null
+            ? 'بدون وقت محدد'
+            : normalizedDuration >= 60
+            ? `${Math.round(normalizedDuration / 60)} دقائق`
+            : `${normalizedDuration} ثانية`;
+        state.lastAnnouncementDarija = `المضيف حدد وقت اللعب فـ: ${labelAr}. خاص الضيف يأكد الموافقة والجاهزية!`;
+        state.lastAnnouncementMSA = `حدد المضيف وقت اللعب: ${labelAr}. يرجى من الضيف تأكيد الموافقة والجاهزية!`;
+
+        broadcastRoomState(normalizedCode);
+      }
+    );
+
+    // 3c. Guest / Player Readiness Confirmation on Match Time Settings
+    socket.on(
+      'confirm_match_ready',
+      ({
+        roomCode,
+        playerId,
+        isReady,
+      }: {
+        roomCode: string;
+        playerId: string;
+        isReady?: boolean;
+      }) => {
+        const normalizedCode = (roomCode || '').trim().toUpperCase();
+        const state = rooms.get(normalizedCode);
+        if (!state || state.status !== 'WAITING') return;
+        const player = state.players.find((p) => p.playerId === playerId);
+        if (!player) return;
+
+        player.isReady = isReady !== undefined ? Boolean(isReady) : !player.isReady;
+        if (player.isHost) {
+          player.isReady = true;
+        }
+
+        state.lastAnnouncementDarija = player.isReady
+          ? `${player.name} موافق على وقت اللعب ومستعد يبدا!`
+          : `${player.name} لغى تأكيد الجاهزية مؤقتاً.`;
+        state.lastAnnouncementMSA = player.isReady
+          ? `وافق ${player.name} على إعدادات وقت اللعب وأكد جاهزيته!`
+          : `ألغى ${player.name} تأكيد الجاهزية مؤقتاً.`;
+
+        broadcastRoomState(normalizedCode);
+      }
+    );
+
+    // 4. Fill empty seats with AI Bots or Start Game
+    socket.on(
+      'start_game',
+      ({
+        roomCode,
+        playerId,
+        fillWithBots,
+      }: {
+        roomCode: string;
+        playerId: string;
+        fillWithBots?: boolean;
+      }) => {
+        const normalizedCode = (roomCode || '').trim().toUpperCase();
+        const state = rooms.get(normalizedCode);
+        if (!state || state.status !== 'WAITING') return;
+        const requester = state.players.find((p) => p.playerId === playerId);
+        if (!requester || !requester.isHost) return;
+
+        if (fillWithBots) {
+          if (state.mode === 2 && state.players.length < 2) {
+            if (isOneVsOneEightPawnMode(state)) {
+              const p1UsesTeam1 =
+                state.players[0]?.assignedColors?.some((c) => ONE_VS_ONE_TEAM_1_COLORS.includes(c)) ?? true;
+              state.players.push({
+                playerId: `bot-2`,
+                socketId: 'bot',
+                name: 'الروبوت المغربي (آلي)',
+                assignedColors: p1UsesTeam1 ? [...ONE_VS_ONE_TEAM_2_COLORS] : [...ONE_VS_ONE_TEAM_1_COLORS],
+                connected: true,
+                isHost: false,
+                isBot: true,
+                isReady: true,
+                capturesCount: 0,
+              });
+            } else {
+              const pairings = getAllocatedColorsForTwoPlayers(state.rules.twoPlayerPairing);
+              state.players.push({
+                playerId: `bot-2`,
+                socketId: 'bot',
+                name: 'الروبوت المغربي (آلي)',
+                assignedColors: pairings[1],
+                connected: true,
+                isHost: false,
+                isBot: true,
+                isReady: true,
+                capturesCount: 0,
+              });
+            }
+          } else if (state.mode === 4 && state.players.length < 4) {
+            const taken = new Set(state.players.flatMap((p) => p.assignedColors));
+            const botNames = ['أمين (آلي)', 'ياسين (آلي)', 'سلمى (آلي)', 'كريم (آلي)'];
+            for (const color of PLAYER_ORDER) {
+              if (!taken.has(color) && state.players.length < 4) {
+                state.players.push({
+                  playerId: `bot-${color}`,
+                  socketId: 'bot',
+                  name: botNames[state.players.length] || `لاعب آلي`,
+                  assignedColors: [color],
+                  connected: true,
+                  isHost: false,
+                  isBot: true,
+                  isReady: true,
+                  capturesCount: 0,
+                });
+              }
+            }
+          }
+        }
+
+        if (state.players.length < state.mode) {
+          socket.emit('room_error', {
+            errorDarija: `خاص على الأقل ${state.mode} لاعبين باش يبدا الماتش (أو فعل اللعب مع الروبوت).`,
+            errorMSA: `يجب توفر ${state.mode} لاعبين لبدء المباراة (أو تفعيل اللعب مع الروبوت).`,
+          });
+          return;
+        }
+
+        // Verify that all non-host human players have agreed to the match time settings & confirmed readiness in 1v1 mode
+        const humanGuests = state.players.filter((p) => !p.isHost && !p.isBot);
+        if (isOneVsOneEightPawnMode(state) && humanGuests.length > 0 && !humanGuests.every((p) => p.isReady)) {
+          socket.emit('room_error', {
+            errorDarija: 'خاص الضيف يأكد الموافقة والجاهزية على إعدادات وقت اللعب قبل ما يبدا الماتش!',
+            errorMSA: 'يجب أن يوافق جميع اللاعبين على إعدادات وقت اللعب وتأكيد الجاهزية قبل بدء المباراة!',
+          });
+          return;
+        }
+
+        if (isOneVsOneEightPawnMode(state) && state.players.length >= 2) {
+          const p1Primary = state.players[0].assignedColors?.[0];
+          const p1Team1 = !p1Primary || ONE_VS_ONE_TEAM_1_COLORS.includes(p1Primary);
+          state.players[0].assignedColors = p1Team1
+            ? [...ONE_VS_ONE_TEAM_1_COLORS]
+            : [...ONE_VS_ONE_TEAM_2_COLORS];
+          if (state.players[1]) {
+            state.players[1].assignedColors = p1Team1
+              ? [...ONE_VS_ONE_TEAM_2_COLORS]
+              : [...ONE_VS_ONE_TEAM_1_COLORS];
+          }
+        } else if (state.mode === 2 && state.players.length >= 2) {
+          const pairings = getAllocatedColorsForTwoPlayers(state.rules.twoPlayerPairing);
+          const p1Primary = state.players[0].assignedColors?.[0];
+          if (p1Primary) {
+            const chosenPair = pairings.find((pair) => pair.includes(p1Primary)) || pairings[0];
+            const otherPair = pairings.find((pair) => !pair.includes(p1Primary)) || pairings[1];
+            state.players[0].assignedColors = [p1Primary, ...chosenPair.filter((c) => c !== p1Primary)];
+            if (state.players[1]) {
+              const p2Primary = state.players[1].assignedColors?.[0];
+              if (p2Primary && otherPair.includes(p2Primary)) {
+                state.players[1].assignedColors = [p2Primary, ...otherPair.filter((c) => c !== p2Primary)];
+              } else {
+                state.players[1].assignedColors = otherPair;
+              }
+            }
+          } else {
+            if (state.players[0]) state.players[0].assignedColors = pairings[0];
+            if (state.players[1]) state.players[1].assignedColors = pairings[1];
+          }
+        }
+
+        state.status = 'PLAYING';
+        state.isDraw = false;
+        state.winReason = undefined;
+        state.matchTimeResultBreakdown = undefined;
+        if (state.matchDurationSeconds && state.matchDurationSeconds > 0) {
+          state.matchStartedAt = Date.now();
+          state.matchEndsAt = state.matchStartedAt + state.matchDurationSeconds * 1000;
+        } else {
+          state.matchDurationSeconds = null;
+          state.matchStartedAt = Date.now();
+          state.matchEndsAt = null;
+        }
+        state.currentTurnIndex = getStartingTurnIndexForMatch(state);
+        state.stateSeq = (state.stateSeq || 0) + 1;
+        state.diceRoll = null;
+        state.pendingBonus = 0;
+        state.consecutiveSixes = 0;
+        const startingColor = getCurrentActiveColor(state);
+        const startingMeta = COLOR_CONFIG[startingColor];
+        state.lastAnnouncementDarija = `بدا الماتش! النوبة الأولى عند ${startingMeta.nameDarija} يرمي النرد.`;
+        resetRoomTurnTimer(normalizedCode);
+        broadcastRoomState(normalizedCode);
+        scheduleRoomMatchTimer(normalizedCode);
+      }
+    );
+
+    // 5. Roll Dice
+    socket.on(
+      'roll_dice',
+      ({
+        roomCode,
+        playerId,
+        forcedValue,
+      }: {
+        roomCode: string;
+        playerId: string;
+        forcedValue?: number; // Supported in interactive rule tester / practice mode
+      }) => {
+        const state = rooms.get(roomCode);
+        if (!state || state.status !== 'PLAYING') return;
+
+        const activeColor = getCurrentActiveColor(state);
+        const owner = getOwnerOfColor(state, activeColor);
+
+        if (!owner || owner.playerId !== playerId) {
+          socket.emit('room_error', {
+            errorDarija: 'ماشي نوبتك دابا! تسنى نوبتك.',
+            errorMSA: 'ليس دورك الآن! انتظر دورك.',
+          });
+          return;
+        }
+
+        clearRoomBotTimer(roomCode);
+        if (owner.isBot && owner.connected) {
+          owner.isBot = false;
+          owner.name = owner.name.replace(' (آلي)', '').trim();
+        }
+
+        if (state.diceRoll !== null || state.pendingBonus > 0) {
+          socket.emit('room_error', {
+            errorDarija: 'راك رميتي النرد! اختار البيذق اللي بغيتي تحرك.',
+            errorMSA: 'لقد رميت النرد بالفعل! اختر البيدق للتحرك.',
+          });
+          return;
+        }
+
+        const outcome = executeDiceRoll(state, forcedValue);
+        io.to(roomCode).emit('dice_rolled_animated', {
+          rolled: outcome.rolled,
+          color: activeColor,
+          playerId,
+        });
+        broadcastRoomState(roomCode);
+
+        if (outcome.threeSixesPenaltyTriggered) {
+          // The third consecutive 6 penalty already advanced the turn authoritatively
+          resetRoomTurnTimer(roomCode, true);
+        } else if (outcome.autoPassedTurn) {
+          setTimeout(() => {
+            const current = rooms.get(roomCode);
+            if (!current || current.status !== 'PLAYING') return;
+            if (current.diceRoll !== null) {
+              advanceTurnToNextColor(current);
+            }
+            resetRoomTurnTimer(roomCode, true);
+          }, 1300);
+        } else if (outcome.legalMoves.length === 0) {
+          // Extra roll on 6 granted with 0 pawns movable! Fresh countdown starts, Auto Play waits for timeout
+          resetRoomTurnTimer(roomCode, true);
+        }
+      }
+    );
+
+    // 6. Move a Pawn
+    socket.on(
+      'move_pawn',
+      ({
+        roomCode,
+        playerId,
+        color,
+        pawnIndex,
+        targetPos,
+      }: {
+        roomCode: string;
+        playerId: string;
+        color: PlayerColor;
+        pawnIndex: number;
+        targetPos?: number;
+      }) => {
+        const state = rooms.get(roomCode);
+        if (!state || state.status !== 'PLAYING') return;
+
+        const activeColor = getCurrentActiveColor(state);
+        // Deduplicate repeated socket events or reconnect retries:
+        // If this exact pawn has already moved to targetPos on the most recent action, ignore duplicate packet
+        if (
+          targetPos !== undefined &&
+          state.pawns[color]?.[pawnIndex] === targetPos &&
+          state.lastMovedPawn?.color === color &&
+          state.lastMovedPawn?.pawnIndex === pawnIndex &&
+          state.diceRoll === null
+        ) {
+          broadcastRoomState(roomCode);
+          return;
+        }
+
+        if (!isColorControlledByActivePlayer(state, color)) {
+          socket.emit('room_error', {
+            errorDarija: 'ماشي نوبة هاد اللون دابا!',
+            errorMSA: 'ليس دور هذا اللون الآن!',
+          });
+          return;
+        }
+
+        const owner = getOwnerOfColor(state, color) || getOwnerOfColor(state, activeColor);
+        if (!owner || owner.playerId !== playerId) {
+          socket.emit('room_error', {
+            errorDarija: 'ماشي نوبتك دابا!',
+            errorMSA: 'ليس دورك الآن!',
+          });
+          return;
+        }
+
+        clearRoomBotTimer(roomCode);
+        if (owner.isBot && owner.connected) {
+          owner.isBot = false;
+          owner.name = owner.name.replace(' (آلي)', '').trim();
+        }
+
+        if (state.diceRoll === null && state.pendingBonus <= 0) {
+          return;
+        }
+
+        const result = executePawnMove(state, color, pawnIndex, targetPos);
+        if (!result.success) {
+          if (result.penaltyTriggered) {
+            resetRoomTurnTimer(roomCode, true);
+          }
+          socket.emit('room_error', {
+            errorDarija: result.errorDarija || 'حركة غير قانونية',
+            errorMSA: result.errorMSA || 'حركة غير قانونية',
+          });
+          return;
+        }
+
+        const pawnName =
+          state.pawnNames?.[`${color}-${pawnIndex}`] ||
+          getOwnerOfColor(state, color)?.name ||
+          '';
+
+        io.to(roomCode).emit('pawn_move_animated', {
+          color,
+          pawnIndex,
+          pawnName,
+          from: result.fromPos,
+          to: result.toPos,
+          path: result.movedPath || [result.toPos || 0],
+          releasedPawnIndices: result.releasedPawnIndices,
+          captured: result.captured,
+          goalReached: result.goalReached,
+        });
+
+        if (state.winnerPlayerId !== null || (state.status as string) === 'FINISHED') {
+          state.winReason = state.winReason || 'goal';
+          clearRoomTurnTimer(roomCode);
+          clearRoomMatchTimer(roomCode);
+          broadcastRoomState(roomCode);
+        } else {
+          resetRoomTurnTimer(roomCode, true);
+        }
+      }
+    );
+
+    // 6b. Name a specific pawn (e.g. "Raned")
+    socket.on(
+      'name_pawn',
+      ({
+        roomCode,
+        color,
+        pawnIndex,
+        name,
+      }: {
+        roomCode: string;
+        color: PlayerColor;
+        pawnIndex: number;
+        name: string;
+      }) => {
+        const state = rooms.get(roomCode);
+        if (!state) return;
+        if (!state.pawnNames) state.pawnNames = {};
+        state.pawnNames[`${color}-${pawnIndex}`] = String(name || '').trim();
+        broadcastRoomState(roomCode);
+      }
+    );
+
+    // 7. Apply custom board scenario (For Interactive Rule Testing & Verification)
+    socket.on(
+      'apply_test_scenario',
+      ({
+        roomCode,
+        playerId,
+        scenario,
+      }: {
+        roomCode: string;
+        playerId: string;
+        scenario: 'exit_on_5' | 'mandatory_capture_20' | 'three_sixes_penalty' | 'all_four_out_12' | 'block_barrier' | 'finish_bonus_10' | 'start_square_team_capture';
+      }) => {
+        const state = rooms.get(roomCode);
+        if (!state) return;
+        const requester = state.players.find((p) => p.playerId === playerId);
+        if (!requester || !requester.isHost) return;
+
+        state.status = 'PLAYING';
+        state.winnerPlayerId = null;
+        state.winnerName = null;
+        state.diceRoll = null;
+        state.pendingBonus = 0;
+        state.consecutiveSixes = 0;
+
+        if (scenario === 'exit_on_5') {
+          state.currentTurnIndex = 0; // Yellow
+          state.pawns.yellow = [-1, -1, -1, -1];
+          state.lastAnnouncementDarija = 'تجربة: ارمي 5 باش تخرج البيذق الصفر للخانة 5!';
+          state.lastAnnouncementMSA = 'اختبار: ارمِ 5 لإخراج البيدق الأصفر إلى الخانة 5!';
+        } else if (scenario === 'mandatory_capture_20') {
+          state.currentTurnIndex = 0; // Yellow
+          state.pawns.yellow = [10, -1, -1, -1];
+          state.pawns.blue = [14, -1, -1, -1]; // 4 steps ahead of Yellow (cell 14 is not safe)
+          state.lastAnnouncementDarija = 'تجربة الكولان الإجباري: الصفر فـ 10 والزرق فـ 14. ارمي 4 باش تاكل وتربح +20 خطوة!';
+          state.lastAnnouncementMSA = 'اختبار الأسر الإجباري: الأصفر في 10 والأزرق في 14. ارمِ 4 للأسر وكسب +20 خطوة!';
+        } else if (scenario === 'three_sixes_penalty') {
+          state.currentTurnIndex = 0; // Yellow
+          state.pawns.yellow = [15, -1, -1, -1]; // Cell 15 is not safe
+          state.consecutiveSixes = 2;
+          state.lastMovedPawn = { color: 'yellow', pawnIndex: 0 };
+          state.lastAnnouncementDarija = 'تجربة 3 ستات: الصفر جاب جوج ستات قبل، ارمي 6 الثالثة وشوف العقاب!';
+          state.lastAnnouncementMSA = 'اختبار 3 ستات: الأصفر لديه ستتان متتاليتان، ارمِ 6 ثالثة لتطبيق العقوبة!';
+        } else if (scenario === 'all_four_out_12') {
+          state.currentTurnIndex = 0; // Yellow
+          state.pawns.yellow = [6, 15, 25, 40]; // All 4 outside home!
+          state.lastAnnouncementDarija = 'تجربة 4 بياذق خارجين: ارمي 6 وغادي تحسب ليك 12 خطوة كاملة!';
+          state.lastAnnouncementMSA = 'اختبار خروج البيادق الأربعة: ارمِ 6 وستتحرك 12 خطوة!';
+        } else if (scenario === 'block_barrier') {
+          state.currentTurnIndex = 0; // Yellow
+          state.pawns.yellow = [8, 8, 20, -1]; // Yellow has a KOWAKH at square 8, and another pawn at 20!
+          state.pawns.blue = [12, -1, -1, -1];
+          state.lastAnnouncementDarija = 'تجربة قيد الكواخ: الصفر عندو كواخ فـ 8 وبيذق فـ 20. إلا جبتي 6 إجباري تفتح الكواخ وما تحركش 20!';
+          state.lastAnnouncementMSA = 'اختبار قيد الكواخ: الأصفر لديه كواخ في 8 وبيدق في 20. عند رمي 6 يجب فتح الكواخ ولا يجوز تحريك 20!';
+        } else if (scenario === 'finish_bonus_10') {
+          state.currentTurnIndex = 0; // Yellow
+          state.pawns.yellow = [106, 66, 20, -1]; // 106 is 2 steps from 108. 66 is EXACTLY 10 steps from 108!
+          state.hasCapturedAtLeastOnce.yellow = true;
+          state.lastAnnouncementDarija = 'تجربة الدخول الإجباري بـ 10: ارمي 2 باش يدخل بيذق 106 للمرمى ويربح +10، ومن بعد إجباري يدخل بيذق 66!';
+          state.lastAnnouncementMSA = 'اختبار الدخول الإجباري بـ 10: ارمِ 2 لدخول بيدق 106 وكسب +10، ثم يجب إدخال بيدق 66 إجبارياً!';
+        } else if (scenario === 'start_square_team_capture') {
+          state.currentTurnIndex = 0; // Yellow
+          state.pawns.yellow = [-1, 5, -1, -1]; // 1 yellow in nest, 1 yellow on start square 5
+          state.pawns.red = [5, -1, -1, -1]; // Red (teammate in 2P) also on square 5
+          state.lastAnnouncementDarija = 'تجربة الخروج بـ 5 فـ خانة البداية العامرة (الخانة 5): ارمي 5 باش تخرج وتاكل اللي واقف فيها!';
+          state.lastAnnouncementMSA = 'اختبار الخروج بـ 5 على مربع البداية الممتلئ (5): ارمِ 5 للخروج وأسر البيدق المتواجد!';
+        }
+
+        broadcastRoomState(roomCode);
+      }
+    );
+
+    // 8. Restart / Rematch
+    socket.on('restart_game', ({ roomCode, playerId }: { roomCode: string; playerId: string }) => {
+      const state = rooms.get(roomCode);
+      if (!state) return;
+      const requester = state.players.find((p) => p.playerId === playerId);
+      if (!requester) return;
+
+      state.status = 'PLAYING';
+      state.isDraw = false;
+      state.winReason = undefined;
+      state.matchTimeResultBreakdown = undefined;
+      if (state.matchDurationSeconds && state.matchDurationSeconds > 0) {
+        state.matchStartedAt = Date.now();
+        state.matchEndsAt = state.matchStartedAt + state.matchDurationSeconds * 1000;
+      } else {
+        state.matchStartedAt = Date.now();
+        state.matchEndsAt = null;
+      }
+      state.currentTurnIndex = getStartingTurnIndexForMatch(state);
+      state.stateSeq = (state.stateSeq || 0) + 1;
+      state.diceRoll = null;
+      state.pendingBonus = 0;
+      state.consecutiveSixes = 0;
+      state.lastMovedPawn = null;
+      state.winnerPlayerId = null;
+      state.winnerName = null;
+      state.winnerColors = [];
+      state.pawns = {
+        yellow: [-1, -1, -1, -1],
+        blue: [-1, -1, -1, -1],
+        red: [-1, -1, -1, -1],
+        green: [-1, -1, -1, -1],
+      };
+      state.hasCapturedAtLeastOnce = {
+        yellow: false,
+        blue: false,
+        red: false,
+        green: false,
+      };
+      state.hasUsedOpeningFive = {
+        yellow: false,
+        blue: false,
+        red: false,
+        green: false,
+      };
+      state.openingFiveUsed = {
+        yellow: false,
+        blue: false,
+        red: false,
+        green: false,
+      };
+      state.hasReleasedPawnAtLeastOnce = {
+        yellow: false,
+        blue: false,
+        red: false,
+        green: false,
+      };
+      state.players.forEach((p) => {
+        p.capturesCount = 0;
+      });
+      const startingColor = getCurrentActiveColor(state);
+      const startingMeta = COLOR_CONFIG[startingColor];
+      state.lastAnnouncementDarija = `تعاود الماتش من جديد! النوبة الأولى عند ${startingMeta.nameDarija}.`;
+      state.lastAnnouncementMSA = `أعيدت المباراة من جديد! الدور الأول عند ${startingMeta.nameMSA}.`;
+
+      resetRoomTurnTimer(roomCode, true);
+      scheduleRoomMatchTimer(roomCode);
+    });
+
+    // 9. Leave Room
+    socket.on('leave_room', ({ roomCode, playerId }: { roomCode: string; playerId: string }) => {
+      const normalized = (roomCode || '').trim().toUpperCase();
+      const state = rooms.get(normalized);
+      if (!state) return;
+
+      removeVoiceParticipant(normalized, playerId, socket.id);
+      socket.leave(normalized);
+      if (state.status === 'WAITING') {
+        state.players = state.players.filter((p) => p.playerId !== playerId);
+        if (state.players.length === 0) {
+          clearRoomTurnTimer(normalized);
+          clearRoomMatchTimer(normalized);
+          roomVoiceParticipants.delete(normalized);
+          rooms.delete(normalized);
+          savePersistedRooms();
+          return;
+        }
+        if (!state.players.some((p) => p.isHost)) {
+          state.players[0].isHost = true;
+          state.players[0].isReady = true;
+        }
+      } else {
+        const player = state.players.find((p) => p.playerId === playerId);
+        if (player) {
+          player.connected = false;
+          player.isBot = true; // Hand over to bot so match doesn't stall
+          player.name = `${player.name.replace(' (آلي)', '')} (آلي)`;
+        }
+      }
+
+      broadcastRoomState(normalized);
+    });
+
+    // 10. WebRTC Voice Signaling (Authorized Room Peers Only)
+    socket.on(
+      'voice_request_ice_servers',
+      async ({ roomCode, playerId }: { roomCode: string; playerId: string }) => {
+        const normalizedCode = (roomCode || currentRoomCode || '').trim().toUpperCase();
+        const state = rooms.get(normalizedCode);
+        const member = state?.players.find((p) => p.playerId === playerId && !p.isBot);
+        if (!state || !member) {
+          socket.emit('voice_error', {
+            roomCode: normalizedCode,
+            errorDarija: 'ما يمكنش تدخل للهضرة حيت ماشي عضو فهاد الغرفة!',
+            errorMSA: 'غير مصرح لك بالانضمام إلى المحادثة الصوتية خارج الغرفة.',
+          });
+          return;
+        }
+        await provisionAndEmitTurnCredentials(normalizedCode, playerId);
+      }
+    );
+
+    socket.on('voice_join', async ({ roomCode, playerId }: { roomCode: string; playerId: string }) => {
+      const normalizedCode = (roomCode || '').trim().toUpperCase();
+      const state = rooms.get(normalizedCode);
+      const joiner = state?.players.find((p) => p.playerId === playerId && !p.isBot);
+
+      if (!state || !joiner) {
+        socket.emit('voice_error', {
+          roomCode: normalizedCode,
+          errorDarija: 'ما يمكنش تدخل للهضرة حيت ماشي عضو فهاد الغرفة!',
+          errorMSA: 'غير مصرح لك بالانضمام إلى المحادثة الصوتية خارج الغرفة.',
+        });
+        return;
+      }
+
+      // Ensure player's socketId is up to date on reconnect
+      joiner.socketId = socket.id;
+      joiner.connected = true;
+      currentRoomCode = normalizedCode;
+      currentPlayerId = playerId;
+      socket.join(normalizedCode);
+
+      let voiceSet = roomVoiceParticipants.get(normalizedCode);
+      if (!voiceSet) {
+        voiceSet = new Set<string>();
+        roomVoiceParticipants.set(normalizedCode, voiceSet);
+      }
+      voiceSet.add(playerId);
+
+      // Generate temporary TURN credentials on the backend for this room joiner
+      const creds = await provisionAndEmitTurnCredentials(normalizedCode, playerId);
+
+      // Return only connected human peers in the SAME room who have also joined voice chat
+      const peerSockets = state.players
+        .filter(
+          (p) =>
+            p.playerId !== playerId &&
+            p.connected &&
+            !p.isBot &&
+            p.socketId &&
+            voiceSet!.has(p.playerId)
+        )
+        .map((p) => ({
+          socketId: p.socketId,
+          playerId: p.playerId,
+          name: p.name,
+        }));
+
+      socket.emit('voice_peers', {
+        roomCode: normalizedCode,
+        peers: peerSockets,
+        ...(creds ? { iceServers: creds.iceServers, turnConfigured: creds.turnConfigured, provider: creds.provider, ttl: creds.ttl, expiresAt: creds.expiresAt } : {}),
+      });
+
+      // Notify existing voice participants in the same room that this peer joined voice
+      socket.to(normalizedCode).emit('voice_peer_joined', {
+        roomCode: normalizedCode,
+        socketId: socket.id,
+        playerId: joiner.playerId,
+        name: joiner.name,
+      });
+    });
+
+    socket.on('voice_leave', ({ roomCode, playerId }: { roomCode: string; playerId: string }) => {
+      const normalizedCode = (roomCode || currentRoomCode || '').trim().toUpperCase();
+      if (!normalizedCode || !playerId) return;
+      removeVoiceParticipant(normalizedCode, playerId, socket.id);
+    });
+
+    socket.on(
+      'voice_signal',
+      ({
+        roomCode,
+        targetSocketId,
+        targetPlayerId,
+        signal,
+        fromPlayerId,
+        fromName,
+      }: {
+        roomCode?: string;
+        targetSocketId: string;
+        targetPlayerId?: string;
+        signal: unknown;
+        fromPlayerId: string;
+        fromName: string;
+      }) => {
+        const resolvedRoomCode = (roomCode || currentRoomCode || '').trim().toUpperCase();
+        const state = rooms.get(resolvedRoomCode);
+        if (!state) {
+          socket.emit('voice_error', {
+            errorDarija: 'الغرفة غير موجودة أو انتهت الجلسة الصوتية.',
+            errorMSA: 'الغرفة غير موجودة أو انتهت الجلسة الصوتية.',
+          });
+          return;
+        }
+
+        // Verify both sender and target are authorized human players in the SAME room
+        const sender = state.players.find(
+          (p) => !p.isBot && (p.playerId === fromPlayerId || p.socketId === socket.id)
+        );
+        if (sender) {
+          sender.socketId = socket.id;
+          sender.connected = true;
+        }
+        const target = state.players.find(
+          (p) =>
+            !p.isBot &&
+            p.playerId !== sender?.playerId &&
+            ((targetPlayerId && p.playerId === targetPlayerId) ||
+              (targetSocketId && p.socketId === targetSocketId))
+        );
+
+        if (!sender || !target || !target.socketId) {
+          socket.emit('voice_error', {
+            roomCode: resolvedRoomCode,
+            errorDarija: 'اتصال صوتي غير مصرح به: اللاعب ماشي معاك فـ نفس الغرفة.',
+            errorMSA: 'إشارة صوتية غير مصرح بها: يجب أن يكون اللاعبان في نفس الغرفة.',
+          });
+          return;
+        }
+
+        io.to(target.socketId).emit('voice_signal', {
+          roomCode: resolvedRoomCode,
+          callerSocketId: socket.id,
+          fromPlayerId: sender.playerId,
+          fromName: sender.name || fromName,
+          signal,
+        });
+      }
+    );
+
+    socket.on(
+      'voice_speaking_status',
+      ({
+        roomCode,
+        playerId,
+        isSpeaking,
+        isMuted,
+      }: {
+        roomCode: string;
+        playerId: string;
+        isSpeaking: boolean;
+        isMuted: boolean;
+      }) => {
+        const normalizedCode = (roomCode || '').trim().toUpperCase();
+        const state = rooms.get(normalizedCode);
+        if (!state) return;
+        const sender = state.players.find(
+          (p) => !p.isBot && (p.playerId === playerId || p.socketId === socket.id)
+        );
+        if (!sender) return;
+        sender.socketId = socket.id;
+        sender.connected = true;
+
+        socket.to(normalizedCode).emit('voice_speaking_status', {
+          playerId: sender.playerId,
+          isSpeaking: Boolean(isSpeaking),
+          isMuted: Boolean(isMuted),
+        });
+      }
+    );
+
+    // 11. Real-time Emoji Reactions across all devices in the room
+    socket.on(
+      'send_reaction',
+      ({
+        id,
+        roomCode,
+        playerId,
+        emoji,
+      }: {
+        id?: string;
+        roomCode: string;
+        playerId: string;
+        emoji: string;
+      }) => {
+        const normalizedCode = (roomCode || '').trim().toUpperCase();
+        const state = rooms.get(normalizedCode);
+        if (!state || !emoji || typeof emoji !== 'string') return;
+
+        const cleanEmoji = emoji.trim().slice(0, 16);
+        if (!cleanEmoji) return;
+
+        const sender = state.players.find((p) => p.playerId === playerId);
+        const reactionPayload = {
+          id: id || `rx-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+          roomCode: normalizedCode,
+          playerId,
+          playerName: sender?.name || 'لاعب',
+          playerAvatar: sender?.avatar || '👑',
+          colors: sender?.assignedColors || [],
+          emoji: cleanEmoji,
+          timestamp: Date.now(),
+        };
+
+        io.to(normalizedCode).emit('player_reaction', reactionPayload);
+      }
+    );
+
+    // 12. Real-time In-Game Chat
+    socket.on(
+      'send_chat',
+      ({
+        roomCode,
+        playerId,
+        text,
+      }: {
+        roomCode: string;
+        playerId: string;
+        text: string;
+      }) => {
+        const normalizedCode = (roomCode || '').trim().toUpperCase();
+        const state = rooms.get(normalizedCode);
+        if (!state || !text?.trim()) return;
+
+        const cleanText = text.trim().slice(0, 140);
+        const sender = state.players.find((p) => p.playerId === playerId);
+
+        const chatMessagePayload = {
+          id: `chat-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+          senderId: playerId,
+          senderName: sender?.name || 'لاعب',
+          senderAvatar: sender?.avatar || '👑',
+          senderColor: sender?.assignedColors?.[0],
+          text: cleanText,
+          timestamp: Date.now(),
+        };
+
+        io.to(normalizedCode).emit('chat_message', chatMessagePayload);
+      }
+    );
+
+    // 13. Update Profile (Name & Custom Avatar)
+    socket.on(
+      'update_profile',
+      ({
+        playerId,
+        name,
+        avatar,
+        roomCode,
+      }: {
+        playerId: string;
+        name: string;
+        avatar?: string;
+        roomCode?: string;
+      }) => {
+        if (!roomCode) return;
+        const normalizedCode = roomCode.trim().toUpperCase();
+        const state = rooms.get(normalizedCode);
+        if (!state) return;
+
+        const player = state.players.find((p) => p.playerId === playerId);
+        if (player) {
+          if (name?.trim()) player.name = name.trim();
+          if (avatar) player.avatar = avatar;
+
+          broadcastRoomState(normalizedCode);
+          io.to(normalizedCode).emit('profile_updated', {
+            playerId,
+            name: player.name,
+            avatar: player.avatar,
+          });
+        }
+      }
+    );
+
+    // 12. Disconnect handling
+    socket.on('disconnect', () => {
+      if (currentPlayerId) {
+        const p = onlinePlayers.get(currentPlayerId);
+        if (p && p.socketId === socket.id) {
+          setTimeout(() => {
+            const cur = onlinePlayers.get(currentPlayerId!);
+            if (cur && cur.socketId === socket.id) {
+              onlinePlayers.delete(currentPlayerId!);
+              broadcastOnlinePlayers();
+            }
+          }, 15000);
+        }
+      }
+
+      if (!currentRoomCode || !currentPlayerId) return;
+      removeVoiceParticipant(currentRoomCode, currentPlayerId, socket.id);
+      const state = rooms.get(currentRoomCode);
+      if (!state) return;
+
+      const player = state.players.find((p) => p.playerId === currentPlayerId);
+      if (player) {
+        player.connected = false;
+        if (state.status === 'PLAYING') {
+          player.isBot = true;
+          if (!player.name.includes('(آلي)')) {
+            player.name = `${player.name} (آلي)`;
+          }
+          state.lastAnnouncementDarija = `اللاعب ${player.name} انقطع، تولى الروبوت (BOT) اللعب تلقائياً.`;
+          state.lastAnnouncementMSA = `انقطع اتصال اللاعب ${player.name}، وتولى الروبوت (BOT) اللعب بدلاً عنه.`;
+        }
+        broadcastRoomState(currentRoomCode);
+      }
+    });
+
+    // 13. Client-side turn timeout notification fallback
+    socket.on(
+      'player_turn_timeout',
+      ({ roomCode, playerId, force }: { roomCode: string; playerId: string; force?: boolean }) => {
+        const normalized = (roomCode || '').trim().toUpperCase();
+        const state = rooms.get(normalized);
+        if (!state || state.status !== 'PLAYING') return;
+        const activeColor = getCurrentActiveColor(state);
+        const owner = getOwnerOfColor(state, activeColor);
+        if (!owner) return;
+
+        // Actual AI bots execute on turn start, not via human client-side timeouts
+        if (isActualAiBotPlayer(owner)) return;
+
+        // Never execute an automatic move while remaining time is greater than zero!
+        if (!force) {
+          const durationMs = (state.rules?.turnDurationSeconds || state.turnDurationSeconds || 30) * 1000;
+          const elapsedMs = Date.now() - (state.turnStartTime || 0);
+          const remainingMs = durationMs - elapsedMs;
+          if (remainingMs > 200) {
+            // Remaining time is greater than zero! Refuse premature move!
+            return;
+          }
+        }
+
+        handleHumanTurnTimeout(normalized, Boolean(force));
+      }
+    );
+  });
+
+  const distPath = path.join(__dirname, 'dist');
+  const isProd = process.env.NODE_ENV === 'production';
+
+  // Mount Vite in dev or static dist in production
+  if (!isProd) {
+    // Serve a clean WebSocket-free @vite/client shim so Vite 8 does not throw
+    // "WebSocket closed without opened" in environments where HMR is disabled.
+    app.get('/@vite/client', (_req, res) => {
+      res.setHeader('Content-Type', 'application/javascript');
+      res.send(`
+const sheetsMap = new Map();
+export function updateStyle(id, content) {
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement('style');
+    style.setAttribute('type', 'text/css');
+    style.setAttribute('data-vite-dev-id', id);
+    style.textContent = content;
+    document.head.appendChild(style);
+  } else {
+    style.textContent = content;
+  }
+  sheetsMap.set(id, style);
+}
+export function removeStyle(id) {
+  const style = sheetsMap.get(id);
+  if (style) {
+    document.head.removeChild(style);
+    sheetsMap.delete(id);
+  }
+}
+export function createHotContext() {
+  return {
+    accept() {},
+    acceptExports() {},
+    dispose() {},
+    prune() {},
+    decline() {},
+    invalidate() {},
+    on() {},
+    off() {},
+    send() {},
+  };
+}
+export function injectQuery(url, queryToInject) {
+  if (url[0] !== '.' && url[0] !== '/') return url;
+  const pathname = url.replace(/[?#].*$/, '');
+  const { search, hash } = new URL(url, 'http://vite.dev');
+  return \`\${pathname}?\${queryToInject}\${search ? '&' + search.slice(1) : ''}\${hash || ''}\`;
+}
+export class ErrorOverlay extends HTMLElement {}
+`);
+    });
+
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true, hmr: false },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    app.use(express.static(distPath));
+    app.use((_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  const PORT = Number(process.env.PORT) || 3000;
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    console.log(`🇲🇦 Moroccan Parchisi Server listening on http://0.0.0.0:${PORT}`);
+  });
+}
+
+const isTestRun =
+  process.argv[1]?.includes('tests/') ||
+  process.argv[1]?.endsWith('.test.ts') ||
+  process.env.NODE_ENV === 'test';
+
+if (!isTestRun) {
+  startServer();
+}

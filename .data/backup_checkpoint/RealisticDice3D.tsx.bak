@@ -1,0 +1,370 @@
+import React, { useState, useEffect, useRef } from 'react';
+
+export interface RealisticDice3DProps {
+  value?: number | null;
+  pendingBonus?: number;
+  isRolling: boolean;
+  isMyTurn: boolean;
+  disabled: boolean;
+  onRoll: () => void;
+  lang?: 'darija' | 'msa';
+  activeColorHex?: string;
+  size?: 'board' | 'compact';
+}
+
+// 3D face rotation targets so the correct face points directly forward
+const FACE_ROTATIONS: Record<number, { x: number; y: number }> = {
+  1: { x: 0, y: 0 },
+  6: { x: 180, y: 0 },
+  2: { x: 0, y: -90 },
+  5: { x: 0, y: 90 },
+  3: { x: -90, y: 0 },
+  4: { x: 90, y: 0 },
+};
+
+// Precise pip positions for 1..6 on a 100x100 grid
+const PIP_LAYOUTS: Record<number, Array<[number, number]>> = {
+  1: [[50, 50]],
+  2: [
+    [25, 25],
+    [75, 75],
+  ],
+  3: [
+    [25, 25],
+    [50, 50],
+    [75, 75],
+  ],
+  4: [
+    [25, 25],
+    [75, 25],
+    [25, 75],
+    [75, 75],
+  ],
+  5: [
+    [25, 25],
+    [75, 25],
+    [50, 50],
+    [25, 75],
+    [75, 75],
+  ],
+  6: [
+    [26, 22],
+    [74, 22],
+    [26, 50],
+    [74, 50],
+    [26, 78],
+    [74, 78],
+  ],
+};
+
+export const RealisticDice3D: React.FC<RealisticDice3DProps> = ({
+  value,
+  pendingBonus = 0,
+  isRolling,
+  isMyTurn,
+  disabled,
+  onRoll,
+  lang = 'darija',
+  activeColorHex = '#F59E0B',
+  size = 'compact',
+}) => {
+  const [internalRolling, setInternalRolling] = useState(false);
+  const [displayValue, setDisplayValue] = useState<number>(
+    value && value >= 1 && value <= 6 ? value : 5
+  );
+  const [rotations, setRotations] = useState<{ x: number; y: number; z: number }>({
+    x: 0,
+    y: 0,
+    z: 0,
+  });
+  const [bouncePhase, setBouncePhase] = useState<'idle' | 'tossing' | 'bouncing' | 'settled'>('idle');
+  const [showImpactRipple, setShowImpactRipple] = useState(false);
+  const rollTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const bounceTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+
+  const isBoardSize = size === 'board';
+  const halfDim = isBoardSize ? 32 : 24; // px for translateZ to assemble cube faces
+  const cubeSizeClass = isBoardSize
+    ? 'w-16 h-16 sm:w-18 sm:h-18'
+    : 'w-12 h-12 sm:w-13 sm:h-13';
+
+  const latestValueRef = useRef<number | null>(value ?? null);
+  useEffect(() => {
+    if (value !== undefined && value !== null) {
+      latestValueRef.current = value;
+    }
+  }, [value]);
+
+  // Clean up all pending timeouts on unmount
+  useEffect(() => {
+    return () => {
+      if (rollTimeoutRef.current) clearTimeout(rollTimeoutRef.current);
+      if (bounceTimeoutRef.current) clearTimeout(bounceTimeoutRef.current);
+    };
+  }, []);
+
+  // Trigger smooth 3D tumbling & realistic parabolic bouncing whenever a roll starts
+  useEffect(() => {
+    if (isRolling) {
+      setInternalRolling(true);
+      setBouncePhase('tossing');
+      setShowImpactRipple(false);
+
+      // Generate random high-velocity spin revolutions across all 3 axes
+      const extraX = (Math.floor(Math.random() * 3) + 2) * 360;
+      const extraY = (Math.floor(Math.random() * 3) + 2) * 360;
+      const extraZ = (Math.floor(Math.random() * 2) + 1) * 360;
+
+      const randomX = extraX + (Math.random() > 0.5 ? 90 : -90);
+      const randomY = extraY + (Math.random() > 0.5 ? 180 : -180);
+      const randomZ = extraZ + (Math.floor(Math.random() * 90) - 45);
+
+      setRotations({
+        x: randomX,
+        y: randomY,
+        z: randomZ,
+      });
+
+      if (rollTimeoutRef.current) clearTimeout(rollTimeoutRef.current);
+      if (bounceTimeoutRef.current) clearTimeout(bounceTimeoutRef.current);
+
+      // Table impact stage: ~480ms into the tumble
+      bounceTimeoutRef.current = setTimeout(() => {
+        setBouncePhase('bouncing');
+        setShowImpactRipple(true);
+        setTimeout(() => setShowImpactRipple(false), 350);
+      }, 480);
+
+      // Settling stage: square landing on authoritative face
+      rollTimeoutRef.current = setTimeout(() => {
+        setInternalRolling(false);
+        setBouncePhase('settled');
+        const finalVal =
+          latestValueRef.current && latestValueRef.current >= 1 && latestValueRef.current <= 6
+            ? latestValueRef.current
+            : value && value >= 1 && value <= 6
+            ? value
+            : displayValue;
+        setDisplayValue(finalVal);
+        const target = FACE_ROTATIONS[finalVal] || { x: 0, y: 0 };
+        setRotations({
+          x: target.x,
+          y: target.y,
+          z: 0,
+        });
+      }, 700);
+    } else if (internalRolling) {
+      // Early settling if rolling flag cleared externally
+      if (rollTimeoutRef.current) clearTimeout(rollTimeoutRef.current);
+      if (bounceTimeoutRef.current) clearTimeout(bounceTimeoutRef.current);
+      setInternalRolling(false);
+      setBouncePhase('settled');
+      const finalVal =
+        latestValueRef.current && latestValueRef.current >= 1 && latestValueRef.current <= 6
+          ? latestValueRef.current
+          : value && value >= 1 && value <= 6
+          ? value
+          : displayValue;
+      setDisplayValue(finalVal);
+      const target = FACE_ROTATIONS[finalVal] || { x: 0, y: 0 };
+      setRotations({
+        x: target.x,
+        y: target.y,
+        z: 0,
+      });
+    }
+  }, [isRolling]);
+
+  // When value changes from server (or roll settles), land squarely on that authoritative face
+  useEffect(() => {
+    if (value && value >= 1 && value <= 6) {
+      latestValueRef.current = value;
+      setDisplayValue(value);
+      if (!internalRolling && !isRolling) {
+        const target = FACE_ROTATIONS[value] || { x: 0, y: 0 };
+        setRotations({
+          x: target.x,
+          y: target.y,
+          z: 0,
+        });
+      }
+    }
+  }, [value, internalRolling, isRolling]);
+
+  const handleClick = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (disabled || internalRolling || isRolling) return;
+    onRoll();
+  };
+
+  const isClickable = !disabled && !internalRolling && !isRolling;
+
+  return (
+    <div className={`relative flex items-center select-none ${isBoardSize ? 'flex-col justify-center' : 'gap-2.5'}`}>
+      {/* 3D Perspective Container */}
+      <button
+        type="button"
+        disabled={!isClickable}
+        onClick={handleClick}
+        title={
+          isMyTurn
+            ? lang === 'darija'
+              ? 'اضغط لرمي النرد المغربي 🎲'
+              : 'انقر لرمي النرد المغربي 🎲'
+            : lang === 'darija'
+            ? 'تسنى نوبتك'
+            : 'انتظر دورك'
+        }
+        className={`group relative flex items-center justify-center p-1.5 rounded-3xl transition-all duration-300 ${
+          isClickable
+            ? 'cursor-pointer hover:scale-108 active:scale-95'
+            : 'cursor-default opacity-95'
+        }`}
+        style={{ perspective: isBoardSize ? '900px' : '650px' }}
+      >
+        {/* Glow halo when it is local player's turn to roll */}
+        {isMyTurn && !value && pendingBonus === 0 && !internalRolling && (
+          <span
+            className="absolute -inset-2.5 rounded-3xl opacity-85 blur-lg animate-pulse pointer-events-none"
+            style={{ backgroundColor: activeColorHex }}
+          />
+        )}
+
+        {/* Table Impact Shockwave Ripple Effect */}
+        {showImpactRipple && (
+          <span className="absolute inset-0 rounded-full border-2 border-amber-400/80 animate-ping pointer-events-none scale-150 opacity-75" />
+        )}
+
+        {/* Dynamic Table Shadow: shrinks & blurs when in flight, deepens & sharpens on contact */}
+        <div
+          className={`absolute rounded-full bg-black/85 pointer-events-none transition-all duration-300 ${
+            isBoardSize ? '-bottom-3.5 h-4' : '-bottom-2 h-3'
+          } ${
+            internalRolling && bouncePhase === 'tossing'
+              ? 'w-10 sm:w-12 scale-70 opacity-30 blur-md translate-y-2'
+              : internalRolling && bouncePhase === 'bouncing'
+              ? 'w-16 sm:w-18 scale-110 opacity-90 blur-xs'
+              : isBoardSize
+              ? 'w-16 sm:w-18 scale-100 opacity-80 blur-xs'
+              : 'w-10 sm:w-11 scale-100 opacity-80 blur-xs'
+          }`}
+        />
+
+        {/* 3D Tumbling Cube with Parabolic Bounce */}
+        <div
+          className={`${cubeSizeClass} relative transition-transform ${
+            internalRolling
+              ? 'duration-700 ease-[cubic-bezier(0.2,0.8,0.2,1)]'
+              : 'duration-450 ease-[cubic-bezier(0.25,1,0.5,1)]'
+          } ${
+            internalRolling && bouncePhase === 'tossing'
+              ? '-translate-y-8 sm:-translate-y-10 scale-105'
+              : internalRolling && bouncePhase === 'bouncing'
+              ? 'translate-y-1 scale-95'
+              : 'translate-y-0 scale-100'
+          }`}
+          style={{
+            transformStyle: 'preserve-3d',
+            transform: `rotateX(${rotations.x}deg) rotateY(${rotations.y}deg) rotateZ(${rotations.z}deg)`,
+          }}
+        >
+          {/* Face 1: Front */}
+          <DiceFace number={1} transform={`translateZ(${halfDim}px)`} isBoardSize={isBoardSize} />
+          {/* Face 6: Back */}
+          <DiceFace number={6} transform={`rotateX(180deg) translateZ(${halfDim}px)`} isBoardSize={isBoardSize} />
+          {/* Face 2: Right */}
+          <DiceFace number={2} transform={`rotateY(90deg) translateZ(${halfDim}px)`} isBoardSize={isBoardSize} />
+          {/* Face 5: Left */}
+          <DiceFace number={5} transform={`rotateY(-90deg) translateZ(${halfDim}px)`} isBoardSize={isBoardSize} />
+          {/* Face 3: Top */}
+          <DiceFace number={3} transform={`rotateX(90deg) translateZ(${halfDim}px)`} isBoardSize={isBoardSize} />
+          {/* Face 4: Bottom */}
+          <DiceFace number={4} transform={`rotateX(-90deg) translateZ(${halfDim}px)`} isBoardSize={isBoardSize} />
+        </div>
+      </button>
+
+      {/* Prompts and Badges */}
+      {/* 1. In-Table Tap-to-Roll Prompt */}
+      {isBoardSize && isMyTurn && !value && pendingBonus === 0 && !internalRolling && (
+        <div className="absolute -bottom-6 flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-slate-950/90 border border-amber-400/90 text-amber-300 font-black text-[10px] sm:text-xs shadow-lg animate-bounce pointer-events-none whitespace-nowrap">
+          <span>🎲</span>
+          <span>{lang === 'darija' ? 'اضغط للرمي' : 'انقر للرمي'}</span>
+        </div>
+      )}
+
+      {/* 2. Numerical Badge for Settled Roll Result or Extra Roll / Capture Bonus */}
+      {((value !== null && value !== undefined) || pendingBonus > 0) && !internalRolling && (
+        <div
+          className={`flex items-center gap-1 animate-in fade-in zoom-in-90 duration-200 ${
+            isBoardSize ? 'absolute -bottom-6.5 z-20' : ''
+          }`}
+        >
+          <span
+            className={`px-2.5 py-1 rounded-xl font-black border shadow-xl flex items-center justify-center tabular-nums leading-none ${
+              isBoardSize ? 'text-sm sm:text-base px-3 py-1' : 'text-xs sm:text-sm'
+            } ${
+              pendingBonus > 0
+                ? 'bg-gradient-to-r from-emerald-500 to-teal-400 text-slate-950 border-emerald-300 shadow-emerald-500/50'
+                : value === 6
+                ? 'bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 border-amber-200 shadow-amber-500/50 ring-1 ring-amber-300'
+                : 'bg-gradient-to-r from-amber-500 to-amber-600 text-slate-950 border-amber-300 shadow-amber-500/40'
+            }`}
+          >
+            {pendingBonus > 0 ? `+${pendingBonus}` : value}
+          </span>
+          {value === 6 && pendingBonus === 0 && (
+            <span
+              className={`font-black text-amber-300 drop-shadow-md animate-pulse ${
+                isBoardSize ? 'text-[11px]' : 'text-[10px] hidden sm:inline'
+              }`}
+            >
+              +رمية
+            </span>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+
+interface DiceFaceProps {
+  number: number;
+  transform: string;
+  isBoardSize?: boolean;
+}
+
+const DiceFace: React.FC<DiceFaceProps> = ({ number, transform, isBoardSize = false }) => {
+  const pips = PIP_LAYOUTS[number] || [];
+
+  return (
+    <div
+      className="absolute inset-0 w-full h-full rounded-2xl bg-gradient-to-br from-[#1C140E] via-[#0E0A06] to-[#050302] border-2 border-[#D4AF37] shadow-[inset_0_2px_4px_rgba(255,215,0,0.5),inset_0_-2px_4px_rgba(0,0,0,0.9),0_4px_12px_rgba(0,0,0,0.8)] flex items-center justify-center backface-visible overflow-hidden"
+      style={{
+        transform,
+      }}
+    >
+      {/* Moroccan Gold Foil Beveled Edge & Inner Filigree Line */}
+      <div className="absolute inset-0.5 rounded-[13px] border border-[#FDE68A]/70 pointer-events-none opacity-85" />
+      <div className="absolute inset-1 rounded-[10px] border border-[#B45309]/50 pointer-events-none" />
+
+      {/* Moroccan Four Corner Antique Brass Rivets */}
+      <span className="absolute top-1 left-1 w-1 h-1 rounded-full bg-[#FDE68A] shadow-[0_0_2px_#D4AF37] pointer-events-none" />
+      <span className="absolute top-1 right-1 w-1 h-1 rounded-full bg-[#FDE68A] shadow-[0_0_2px_#D4AF37] pointer-events-none" />
+      <span className="absolute bottom-1 left-1 w-1 h-1 rounded-full bg-[#FDE68A] shadow-[0_0_2px_#D4AF37] pointer-events-none" />
+      <span className="absolute bottom-1 right-1 w-1 h-1 rounded-full bg-[#FDE68A] shadow-[0_0_2px_#D4AF37] pointer-events-none" />
+
+      {/* Engraved Metallic Gold Pips */}
+      <div className="w-full h-full relative pointer-events-none">
+        {pips.map(([px, py], pIdx) => (
+          <span
+            key={pIdx}
+            className={`absolute rounded-full -translate-x-1/2 -translate-y-1/2 bg-gradient-to-tr from-[#B45309] via-[#F59E0B] to-[#FEF08A] border border-[#78350F] shadow-[0_1px_3px_rgba(245,158,11,0.6),inset_0_1px_2px_rgba(255,255,255,0.9)] ${
+              isBoardSize ? 'w-3.5 h-3.5 sm:w-4 sm:h-4' : 'w-2.5 h-2.5 sm:w-2.5 sm:h-2.5'
+            }`}
+            style={{ left: `${px}%`, top: `${py}%` }}
+          />
+        ))}
+      </div>
+    </div>
+  );
+};

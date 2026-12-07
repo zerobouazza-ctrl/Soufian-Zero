@@ -1,0 +1,6 @@
+{
+  "name": "البارشيسي المغربي أونلاين | Moroccan Parchisi",
+  "description": "لعبة البارشيسي المغربي الحقيقية أونلاين مع الأصدقاء، بقواعدها المغربية الأصيلة والدردشة الصوتية المباشرة.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": []
+}

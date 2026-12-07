@@ -1,0 +1,697 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: 'Tajawal', sans-serif;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: 'Cairo', sans-serif;
+  }
+}
+
+/* Custom utility for tabular numbers */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Midnight Blue & Electric Purple Glassmorphism Primitives */
+.glass-panel {
+  background: rgba(11, 18, 44, 0.72);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow: 0 12px 36px rgba(3, 7, 22, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.glass-card {
+  background: rgba(15, 23, 56, 0.66);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(196, 181, 253, 0.14);
+  box-shadow: 0 8px 24px rgba(3, 7, 22, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.glass-active-purple {
+  border-color: rgba(168, 85, 247, 0.65);
+  box-shadow: 0 0 24px rgba(139, 92, 246, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-pulse,
+  .animate-bounce,
+  .animate-ping,
+  .animate-pawn-arrow,
+  .animate-cronos-spin,
+  .animate-cronos-fast,
+  .animate-cronos-urgent,
+  .animate-cyber-sparkle,
+  .animate-dice-float,
+  .animate-logo-float,
+  .animate-play-ripple,
+  .animate-menu-enter,
+  .pawn-node.is-selected::after,
+  .pawn-node.is-selected .pawn-piece,
+  .pawn-svg-node.is-selected .pawn-svg-open-ring,
+  .pawn-svg-node.is-selected .pawn-svg-pulse-halo,
+  .pawn-svg-node.is-selected .pawn-svg-piece,
+  .pawn-under-glow-host.has-dice-move-glow::before,
+  .pawn-svg-node.has-dice-move-glow .pawn-svg-under-glow {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
+
+@keyframes emojiPopFloat {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.4);
+  }
+  15% {
+    opacity: 1;
+    transform: translateY(-4px) scale(1.18);
+  }
+  28% {
+    opacity: 1;
+    transform: translateY(0px) scale(1);
+  }
+  80% {
+    opacity: 1;
+    transform: translateY(-8px) scale(1.04);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-18px) scale(0.85);
+  }
+}
+
+@keyframes emojiPanelPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.92) translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.animate-emoji-reaction {
+  animation: emojiPopFloat 2.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-emoji-panel {
+  animation: emojiPanelPop 0.16s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Smooth GPU-composited curved dice roll arcs (independent, non-intersecting timelines) */
+@keyframes diceArcCenter {
+  0% {
+    transform: translate3d(0px, 0px, 0px) scale(1);
+  }
+  32% {
+    transform: translate3d(8px, -24px, 0px) scale(1.06);
+  }
+  68% {
+    transform: translate3d(3px, 2px, 0px) scale(0.97);
+  }
+  84% {
+    transform: translate3d(1px, -4px, 0px) scale(1.01);
+  }
+  100% {
+    transform: translate3d(0px, 0px, 0px) scale(1);
+  }
+}
+
+@keyframes diceArcLeft {
+  0% {
+    transform: translate3d(-44px, 0px, 0px) scale(1);
+  }
+  32% {
+    transform: translate3d(-56px, -26px, 0px) scale(1.06);
+  }
+  68% {
+    transform: translate3d(-48px, 2px, 0px) scale(0.97);
+  }
+  84% {
+    transform: translate3d(-45px, -4px, 0px) scale(1.01);
+  }
+  100% {
+    transform: translate3d(-44px, 0px, 0px) scale(1);
+  }
+}
+
+@keyframes diceArcRight {
+  0% {
+    transform: translate3d(44px, 0px, 0px) scale(1);
+  }
+  36% {
+    transform: translate3d(56px, -22px, 0px) scale(1.06);
+  }
+  72% {
+    transform: translate3d(48px, 2px, 0px) scale(0.97);
+  }
+  86% {
+    transform: translate3d(45px, -4px, 0px) scale(1.01);
+  }
+  100% {
+    transform: translate3d(44px, 0px, 0px) scale(1);
+  }
+}
+
+@keyframes diceShadowPulse {
+  0% {
+    transform: scale(1);
+    opacity: 0.78;
+  }
+  34% {
+    transform: scale(0.72);
+    opacity: 0.36;
+  }
+  70% {
+    transform: scale(1.08);
+    opacity: 0.88;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 0.8;
+  }
+}
+
+@keyframes diceEnterFromDock {
+  0% {
+    opacity: 0;
+    transform: translate3d(var(--dice-ox, 0px), var(--dice-oy, 115px), 0px) scale(0.5);
+  }
+  58% {
+    opacity: 1;
+    transform: translate3d(
+        calc(var(--dice-ox, 0px) * 0.22 + 8px),
+        calc(var(--dice-oy, 115px) * 0.14 + var(--dice-arc-y, -14px)),
+        0px
+      )
+      scale(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0px, 0px, 0px) scale(1);
+  }
+}
+
+@keyframes diceReturnToDock {
+  0% {
+    opacity: 1;
+    transform: translate3d(0px, 0px, 0px) scale(1);
+  }
+  45% {
+    opacity: 0.92;
+    transform: translate3d(
+        calc(var(--dice-ox, 0px) * 0.34 - 8px),
+        calc(var(--dice-oy, 115px) * 0.28 + var(--dice-arc-y, -12px)),
+        0px
+      )
+      scale(0.84);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--dice-ox, 0px), var(--dice-oy, 115px), 0px) scale(0.46);
+  }
+}
+
+.dice-arc-center {
+  animation: diceArcCenter 680ms cubic-bezier(0.42, 0, 0.58, 1) forwards;
+  will-change: transform;
+}
+
+.dice-arc-left {
+  animation: diceArcLeft 680ms cubic-bezier(0.42, 0, 0.58, 1) forwards;
+  will-change: transform;
+}
+
+.dice-arc-right {
+  animation: diceArcRight 700ms cubic-bezier(0.42, 0, 0.58, 1) forwards;
+  will-change: transform;
+}
+
+.dice-shadow-rolling {
+  animation: diceShadowPulse 680ms cubic-bezier(0.42, 0, 0.58, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.dice-dock-enter {
+  animation: diceEnterFromDock 340ms cubic-bezier(0.42, 0, 0.58, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.dice-dock-exit {
+  animation: diceReturnToDock 360ms cubic-bezier(0.42, 0, 0.58, 1) forwards;
+  will-change: transform, opacity;
+}
+
+/* Subtle pulsing downward arrow indicator above movable pawns */
+@keyframes pawnArrowPulse {
+  0%, 100% {
+    opacity: 0.86;
+    transform: translate3d(0px, 0px, 0px) scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: translate3d(0px, -4px, 0px) scale(1.1);
+  }
+}
+
+.animate-pawn-arrow {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pawnArrowPulse 1.15s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+/* Cyberpunk HUD: Cronos Circular Avatar Ring & Independent 3D Dice VFX */
+@keyframes cronosOrbit {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes cronosUrgentPulse {
+  0%, 100% {
+    opacity: 0.85;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes cyberSparkleFloat {
+  0%, 100% {
+    opacity: 0.35;
+    transform: translate3d(0px, 0px, 0px) scale(0.8);
+  }
+  50% {
+    opacity: 1;
+    transform: translate3d(0px, -4px, 0px) scale(1.18);
+  }
+}
+
+@keyframes cyberDiceHover {
+  0%, 100% {
+    transform: translate3d(0px, 0px, 0px);
+  }
+  50% {
+    transform: translate3d(0px, -3px, 0px);
+  }
+}
+
+.animate-cronos-spin {
+  animation: cronosOrbit 4.2s linear infinite;
+  will-change: transform;
+}
+
+.animate-cronos-fast {
+  animation: cronosOrbit 1.4s linear infinite;
+  will-change: transform;
+}
+
+.animate-cronos-urgent {
+  animation: cronosUrgentPulse 0.65s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.animate-cyber-sparkle {
+  animation: cyberSparkleFloat 1.9s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.animate-dice-float {
+  animation: cyberDiceHover 2.4s ease-in-out infinite;
+  will-change: transform;
+}
+
+/* Home Menu Animations (Compositor-Only) */
+@keyframes logoFloatLoop {
+  0%, 100% {
+    transform: translate3d(0px, 0px, 0px) scale(1);
+  }
+  50% {
+    transform: translate3d(0px, -5px, 0px) scale(1.025);
+  }
+}
+
+@keyframes playRippleWave {
+  0% {
+    opacity: 0.65;
+    transform: scale(0.98);
+  }
+  70% {
+    opacity: 0;
+    transform: scale(1.06, 1.18);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.06, 1.18);
+  }
+}
+
+@keyframes menuFadeSlideIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0px, 12px, 0px);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0px, 0px, 0px);
+  }
+}
+
+.animate-logo-float {
+  animation: logoFloatLoop 4.6s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-play-ripple {
+  animation: playRippleWave 2.1s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.animate-menu-enter {
+  animation: menuFadeSlideIn 0.42s cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+/* Translucent open under-glow matching each pawn's color during serpentine snake motion */
+@keyframes pawnSnakeGlowPulse {
+  0%, 100% {
+    opacity: 0.78;
+    filter: drop-shadow(0 0 10px rgba(var(--pawn-glow-rgba, 59, 130, 246), 0.72));
+  }
+  50% {
+    opacity: 1;
+    filter: drop-shadow(0 0 18px rgba(var(--pawn-glow-rgba, 59, 130, 246), 0.95));
+  }
+}
+
+.pawn-snake-glow {
+  filter: drop-shadow(0 0 12px rgba(var(--pawn-glow-rgba, 59, 130, 246), 0.75))
+    drop-shadow(0 0 22px rgba(var(--pawn-glow-rgba, 59, 130, 246), 0.4));
+  animation: pawnSnakeGlowPulse 0.46s ease-in-out infinite;
+  will-change: filter, opacity;
+}
+
+.pawn-open-glow-soft {
+  filter: drop-shadow(0 0 6px rgba(var(--pawn-glow-rgba, 59, 130, 246), 0.42));
+}
+
+.pawn-node {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pawn-node::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 148%;
+  height: 148%;
+  transform: translate(-50%, -50%) scale(0.9);
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 1;
+  opacity: 0;
+  border: 2px solid rgba(var(--ring-rgb, 250, 204, 21), 0.78);
+  background: radial-gradient(
+    circle,
+    transparent 45%,
+    rgba(var(--ring-rgb, 250, 204, 21), 0.16) 66%,
+    transparent 84%
+  );
+  box-shadow: 0 0 12px rgba(var(--ring-rgb, 250, 204, 21), 0.3);
+  transition: opacity 160ms ease, transform 180ms ease, box-shadow 180ms ease;
+}
+
+/* تبقى شاعلة فقط على بيادق اللاعب اللي ضرب النرد (أنا أو الخصم) حتى تحرك أو توقف */
+.pawn-node.is-turn-ring-active::after,
+.pawn-node.is-moving::after {
+  opacity: 0.96;
+  transform: translate(-50%, -50%) scale(1.08);
+  box-shadow: 0 0 16px rgba(var(--ring-rgb, 250, 204, 21), 0.44);
+}
+
+/* نبض واضح وناعم للبيدق المختار أثناء انتظار الحركة */
+@keyframes pawnSelectedRingPulse {
+  0%, 100% {
+    opacity: 0.82;
+    transform: translate(-50%, -50%) scale(1.04);
+    box-shadow: 0 0 12px rgba(var(--ring-rgb, 250, 204, 21), 0.36);
+  }
+  50% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.22);
+    box-shadow: 0 0 22px rgba(var(--ring-rgb, 250, 204, 21), 0.68);
+  }
+}
+
+@keyframes pawnSvgSelectedRingPulse {
+  0%, 100% {
+    opacity: 0.84;
+    transform: scale(1.04);
+    filter: drop-shadow(0 0 10px rgba(var(--ring-rgb, 250, 204, 21), 0.42));
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.2);
+    filter: drop-shadow(0 0 18px rgba(var(--ring-rgb, 250, 204, 21), 0.78));
+  }
+}
+
+@keyframes pawnSelectedHaloWave {
+  0% {
+    opacity: 0.72;
+    transform: scale(0.96);
+  }
+  70% {
+    opacity: 0;
+    transform: scale(1.48);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.48);
+  }
+}
+
+@keyframes pawnSelectedBodyPulse {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.07);
+  }
+}
+
+/* يظهر على البيدق المختار مع تأثير نبض واضح للتركيز أثناء انتظار الحركة */
+.pawn-node.is-selected::after {
+  opacity: 1;
+  border-color: rgba(var(--ring-rgb, 250, 204, 21), 0.96);
+  animation: pawnSelectedRingPulse 1.15s ease-in-out infinite;
+  will-change: transform, opacity, box-shadow;
+}
+
+.pawn-node.is-selected .pawn-piece {
+  animation: pawnSelectedBodyPulse 1.15s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pawn-piece {
+  position: relative;
+  z-index: 2;
+}
+
+/* SVG board equivalent of .pawn-node open-center hollow ring */
+.pawn-svg-open-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+  transform: scale(0.9);
+  filter: drop-shadow(0 0 8px rgba(var(--ring-rgb, 250, 204, 21), 0.3));
+  transition: opacity 160ms ease, transform 180ms ease, filter 180ms ease;
+}
+
+.pawn-svg-piece {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.pawn-svg-pulse-halo {
+  transform-box: fill-box;
+  transform-origin: center;
+  pointer-events: none;
+  animation: pawnSelectedHaloWave 1.3s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  will-change: transform, opacity;
+}
+
+/* تبقى شاعلة فقط على بيادق اللاعب اللي ضرب النرد (أنا أو الخصم) حتى تحرك أو توقف */
+.pawn-svg-node.is-turn-ring-active .pawn-svg-open-ring,
+.pawn-svg-node.is-moving .pawn-svg-open-ring {
+  opacity: 0.96;
+  transform: scale(1.08);
+  filter: drop-shadow(0 0 14px rgba(var(--ring-rgb, 250, 204, 21), 0.46));
+}
+
+/* نبض واضح على البيدق المختار أثناء انتظار الحركة */
+.pawn-svg-node.is-selected .pawn-svg-open-ring {
+  opacity: 1;
+  stroke-opacity: 0.96;
+  animation: pawnSvgSelectedRingPulse 1.15s ease-in-out infinite;
+  will-change: transform, opacity, filter;
+}
+
+.pawn-svg-node.is-selected .pawn-svg-piece {
+  animation: pawnSelectedBodyPulse 1.15s ease-in-out infinite;
+  will-change: transform;
+}
+
+/* أثر تموجي خفيف ومتلاشي وراء البيدق (مرحلة الخيال في القتلة أو 20 خطوة) */
+.snake-trail-dot {
+  position: fixed;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  transform: translate(-50%, -50%) scale(0.95);
+  pointer-events: none;
+  z-index: 4;
+  opacity: 0.42;
+  filter: blur(2px);
+  animation: snakeTrailFade 650ms ease-out forwards;
+}
+
+@keyframes snakeTrailFade {
+  0% {
+    opacity: 0.42;
+    transform: translate(-50%, -50%) scale(0.95);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.35);
+  }
+}
+
+/* SVG board equivalent for soft fading snake imagination trail dots */
+.snake-svg-trail-dot {
+  transform-box: fill-box;
+  transform-origin: center;
+  pointer-events: none;
+  opacity: 0.42;
+  filter: blur(2px);
+  animation: snakeSvgTrailFade 650ms ease-out forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes snakeSvgTrailFade {
+  0% {
+    opacity: 0.42;
+    transform: scale(0.95);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.35);
+  }
+}
+
+/* إضاءة تحتية مفتوحة في الوسط وشفافة بلون البيدق للبيادق المتاحة فقط بالرقم الحالي للنرد */
+.pawn-under-glow-host {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pawn-under-glow-host::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 56%;
+  width: 152%;
+  height: 152%;
+  transform: translate(-50%, -50%) scale(0.86);
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  background: radial-gradient(
+    circle,
+    rgba(var(--under-glow-rgb, 250, 204, 21), 0.03) 26%,
+    rgba(var(--under-glow-rgb, 250, 204, 21), 0.34) 56%,
+    rgba(var(--under-glow-rgb, 250, 204, 21), 0.12) 76%,
+    transparent 100%
+  );
+  box-shadow: 0 4px 16px rgba(var(--under-glow-rgb, 250, 204, 21), 0.35);
+  transition: opacity 170ms ease, transform 200ms ease;
+}
+
+/* تبان فقط في البيادق اللي عندها حركة متاحة بهاد الرقم دابا */
+.pawn-under-glow-host.has-dice-move-glow::before {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1.06);
+  animation: underMoveGlowBreath 1.25s ease-in-out infinite alternate;
+}
+
+@keyframes underMoveGlowBreath {
+  0% {
+    transform: translate(-50%, -50%) scale(1.0);
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1.12);
+    opacity: 1;
+  }
+}
+
+.pawn-under-glow-host > * {
+  position: relative;
+  z-index: 1;
+}
+
+/* SVG board equivalent of .pawn-under-glow-host under-pawn translucent breathing glow */
+.pawn-svg-under-glow {
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+  transform: scale(0.86);
+  filter: drop-shadow(0 4px 12px rgba(var(--under-glow-rgb, 250, 204, 21), 0.35));
+  transition: opacity 170ms ease, transform 200ms ease;
+}
+
+.pawn-svg-node.has-dice-move-glow .pawn-svg-under-glow {
+  opacity: 1;
+  transform: scale(1.06);
+  animation: underSvgMoveGlowBreath 1.25s ease-in-out infinite alternate;
+  will-change: transform, opacity;
+}
+
+@keyframes underSvgMoveGlowBreath {
+  0% {
+    transform: scale(1.0);
+    opacity: 0.85;
+  }
+  100% {
+    transform: scale(1.12);
+    opacity: 1;
+  }
+}
+

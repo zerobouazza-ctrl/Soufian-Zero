@@ -1,0 +1,1229 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  GameRoomState,
+  LegalMove,
+  PlayerColor,
+  PLAYER_ORDER,
+  COLOR_CONFIG,
+  BOARD_ROTATION_BY_COLOR,
+  getValidMovesForCurrentState,
+} from '../shared/parchisiEngine';
+import type { EmojiReactionEvent } from './EmojiReactionBar';
+import { MoroccanHeritageBoardArt } from './MoroccanHeritageBoardArt';
+import { RealisticDice3D } from './RealisticDice3D';
+
+export interface AnimatingPawnState {
+  color: PlayerColor;
+  pawnIndex: number;
+  currentCell: number;
+  stepIndex: number;
+  totalSteps: number;
+  isRanedGoal?: boolean;
+  pawnName?: string;
+}
+
+export interface MoroccanBoardProps {
+  gameState: GameRoomState;
+  legalMoves: LegalMove[];
+  myColors: PlayerColor[];
+  onSelectMove: (color: PlayerColor, pawnIndex: number, targetPos?: number) => void;
+  activeReactions?: EmojiReactionEvent[];
+  playerOrientationColor?: PlayerColor;
+  artworkRotation?: number; // Base artwork rotation (0: authentic upright orientation)
+  rotationDegrees?: number; // Explicit override angle (0: default upright, 90, 180, 270)
+  themeMode?: 'reference' | 'heritage' | 'classic'; // 'reference' (default 1:1 image), 'heritage' (royal zellige/wood), 'classic' (vintage photo)
+  animatingPawns?: AnimatingPawnState[];
+  pawnSize?: 'small' | 'normal' | 'large';
+  isRollingDice?: boolean;
+  onRollDice?: () => void;
+  lang?: 'darija' | 'msa';
+  onBoardDice?: {
+    visible: boolean;
+    value: number | null;
+    isRolling: boolean;
+    isExiting: boolean;
+    rollKey: number;
+  } | null;
+}
+
+export interface CellBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  cx: number;
+  cy: number;
+}
+
+/**
+ * Unified 1000x1000 coordinate system mapped directly from the 2048x2048
+ * Moroccan Parchisi reference board (`/assets/aistudio/moroccan_board.png`).
+ */
+export const RIGHT_X = [651, 694, 739, 785, 830, 876, 922, 988]; // 8 columns from center to right edge
+export const LEFT_X = [12, 77, 122, 167, 216, 257, 304, 347];    // 8 columns from left edge to center
+export const TOP_Y = [12, 72, 117, 163, 210, 252, 300, 344, 395]; // 8 rows from top edge to center
+export const BOT_Y = [604, 653, 695, 741, 787, 833, 879, 925, 988]; // 8 rows from center to bottom edge
+
+export const MID_START = 448;
+export const MID_END = 550;
+
+export function getTrackSquareGeometry(cell: number): CellBox {
+  // 1..8: Right Arm Top Lane (right to left: cell 1 -> col 7, cell 8 -> col 0)
+  if (cell >= 1 && cell <= 8) {
+    const col = 8 - cell;
+    const x1 = col === 0 ? 605 : RIGHT_X[col - 1];
+    const x2 = RIGHT_X[col];
+    const y1 = 347;
+    const y2 = MID_START;
+    return { x: x1, y: y1, w: x2 - x1, h: y2 - y1, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2 };
+  }
+
+  // 9..16: Top Arm Right Lane (bottom to top: cell 9 -> row 7, cell 16 -> row 0)
+  if (cell >= 9 && cell <= 16) {
+    const row = 16 - cell;
+    const x1 = MID_END;
+    const x2 = 651;
+    const y1 = TOP_Y[row];
+    const y2 = TOP_Y[row + 1];
+    return { x: x1, y: y1, w: x2 - x1, h: y2 - y1, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2 };
+  }
+
+  // 17: Top Arm Center Outer Square (Blue Entry)
+  if (cell === 17) {
+    const x1 = MID_START;
+    const x2 = MID_END;
+    const y1 = TOP_Y[0];
+    const y2 = TOP_Y[1];
+    return { x: x1, y: y1, w: x2 - x1, h: y2 - y1, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2 };
+  }
+
+  // 18..25: Top Arm Left Lane (top to bottom: cell 18 -> row 0, cell 25 -> row 7)
+  if (cell >= 18 && cell <= 25) {
+    const row = cell - 18;
+    const x1 = 347;
+    const x2 = MID_START;
+    const y1 = TOP_Y[row];
+    const y2 = TOP_Y[row + 1];
+    return { x: x1, y: y1, w: x2 - x1, h: y2 - y1, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2 };
+  }
+
+  // 26..33: Left Arm Top Lane (right to left: cell 26 -> col 7, cell 33 -> col 0)
+  if (cell >= 26 && cell <= 33) {
+    const col = 33 - cell;
+    const x1 = LEFT_X[col];
+    const x2 = col === 7 ? 395 : LEFT_X[col + 1];
+    const y1 = 347;
+    const y2 = MID_START;
+    return { x: x1, y: y1, w: x2 - x1, h: y2 - y1, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2 };
+  }
+
+  // 34: Left Arm Center Outer Square (Red Entry)
+  if (cell === 34) {
+    const x1 = LEFT_X[0];
+    const x2 = LEFT_X[1];
+    const y1 = MID_START;
+    const y2 = MID_END;
+    return { x: x1, y: y1, w: x2 - x1, h: y2 - y1, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2 };
+  }
+
+  // 35..42: Left Arm Bottom Lane (left to right: cell 35 -> col 0, cell 42 -> col 7)
+  if (cell >= 35 && cell <= 42) {
+    const col = cell - 35;
+    const x1 = LEFT_X[col];
+    const x2 = col === 7 ? 395 : LEFT_X[col + 1];
+    const y1 = MID_END;
+    const y2 = 651;
+    return { x: x1, y: y1, w: x2 - x1, h: y2 - y1, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2 };
+  }
+
+  // 43..50: Bottom Arm Left Lane (top to bottom: cell 43 -> row 0, cell 50 -> row 7)
+  if (cell >= 43 && cell <= 50) {
+    const row = cell - 43;
+    const x1 = 347;
+    const x2 = MID_START;
+    const y1 = BOT_Y[row];
+    const y2 = BOT_Y[row + 1];
+    return { x: x1, y: y1, w: x2 - x1, h: y2 - y1, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2 };
+  }
+
+  // 51: Bottom Arm Center Outer Square (Green Entry)
+  if (cell === 51) {
+    const x1 = MID_START;
+    const x2 = MID_END;
+    const y1 = BOT_Y[7];
+    const y2 = BOT_Y[8];
+    return { x: x1, y: y1, w: x2 - x1, h: y2 - y1, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2 };
+  }
+
+  // 52..59: Bottom Arm Right Lane (bottom to top: cell 52 -> row 7, cell 59 -> row 0)
+  if (cell >= 52 && cell <= 59) {
+    const row = 59 - cell;
+    const x1 = MID_END;
+    const x2 = 651;
+    const y1 = BOT_Y[row];
+    const y2 = BOT_Y[row + 1];
+    return { x: x1, y: y1, w: x2 - x1, h: y2 - y1, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2 };
+  }
+
+  // 60..67: Right Arm Bottom Lane (left to right: cell 60 -> col 0, cell 67 -> col 7)
+  if (cell >= 60 && cell <= 67) {
+    const col = cell - 60;
+    const x1 = col === 0 ? 605 : RIGHT_X[col - 1];
+    const x2 = RIGHT_X[col];
+    const y1 = MID_END;
+    const y2 = 651;
+    return { x: x1, y: y1, w: x2 - x1, h: y2 - y1, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2 };
+  }
+
+  // 68: Right Arm Center Outer Square (Yellow Entry)
+  const x1 = RIGHT_X[6];
+  const x2 = RIGHT_X[7];
+  const y1 = MID_START;
+  const y2 = MID_END;
+  return { x: x1, y: y1, w: x2 - x1, h: y2 - y1, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2 };
+}
+
+export const PAWN_ASSETS: Record<PlayerColor, string> = {
+  red: '/assets/aistudio/pawn_red_tangier.png',
+  green: '/assets/aistudio/pawn_green_tangier.png',
+  blue: '/assets/aistudio/pawn_blue_tangier.png',
+  yellow: '/assets/aistudio/pawn_yellow_tangier.png',
+};
+
+/**
+ * Visual scale normalizer:
+ * Uses Green and Blue pawns as the authentic reference scale.
+ * All four colors (Green, Blue, Yellow, Red) now have exactly identical
+ * 1278px circular gold medallion discs in their 1600x1600 canvas (1.0x scale for all colors),
+ * giving all 4 colors exactly identical visual pixel dimensions (~40 SVG units on track, ~59 SVG units in nest).
+ */
+export const PAWN_COLOR_SCALE: Record<PlayerColor, number> = {
+  green: 1.0,
+  blue: 1.0,
+  red: 1.0,
+  yellow: 1.0,
+};
+
+export const PAWN_SIZE_MULTIPLIERS = {
+  small: 0.88,
+  normal: 1.0,
+  large: 1.12,
+} as const;
+
+export function getHomeLaneGeometry(color: PlayerColor, stepIdx: number): CellBox {
+  // stepIdx is 1..7 along the colored home corridor leading into the central pitch
+  if (color === 'yellow') {
+    // Right arm, moving left into center
+    const col = 7 - stepIdx; // 6 down to 0
+    const x1 = col === 0 ? 605 : RIGHT_X[col - 1];
+    const x2 = RIGHT_X[col];
+    const y1 = MID_START;
+    const y2 = MID_END;
+    return { x: x1, y: y1, w: x2 - x1, h: y2 - y1, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2 };
+  }
+  if (color === 'red') {
+    // Top arm, moving down into center
+    const row = stepIdx; // 1..7
+    const x1 = MID_START;
+    const x2 = MID_END;
+    const y1 = TOP_Y[row];
+    const y2 = TOP_Y[row + 1];
+    return { x: x1, y: y1, w: x2 - x1, h: y2 - y1, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2 };
+  }
+  if (color === 'green') {
+    // Left arm, moving right into center
+    const col = stepIdx; // 1..7
+    const x1 = LEFT_X[col];
+    const x2 = col === 7 ? 395 : LEFT_X[col + 1];
+    const y1 = MID_START;
+    const y2 = MID_END;
+    return { x: x1, y: y1, w: x2 - x1, h: y2 - y1, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2 };
+  }
+  // blue: Bottom arm, moving up into center
+  const row = 7 - stepIdx; // 6 down to 0
+  const x1 = MID_START;
+  const x2 = MID_END;
+  const y1 = BOT_Y[row];
+  const y2 = BOT_Y[row + 1];
+  return { x: x1, y: y1, w: x2 - x1, h: y2 - y1, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2 };
+}
+
+/**
+ * Exact coordinates of the 4 circular crown pawns in each player's corner
+ * measured from the 2048x2048 reference image.
+ */
+export function getNestPawnCoordinates(color: PlayerColor): Array<{ cx: number; cy: number }> {
+  if (color === 'red') {
+    // Top-Left Corner (Red pawns on Moroccan zellige) - supports up to 8 pawns
+    return [
+      { cx: 141, cy: 127 },
+      { cx: 252, cy: 127 },
+      { cx: 141, cy: 233 },
+      { cx: 252, cy: 233 },
+      { cx: 95, cy: 180 },
+      { cx: 298, cy: 180 },
+      { cx: 196, cy: 80 },
+      { cx: 196, cy: 280 },
+    ];
+  }
+  if (color === 'yellow') {
+    // Top-Right Corner (Yellow pawns on Moroccan zellige) - supports up to 8 pawns
+    return [
+      { cx: 753, cy: 127 },
+      { cx: 863, cy: 127 },
+      { cx: 753, cy: 233 },
+      { cx: 863, cy: 233 },
+      { cx: 707, cy: 180 },
+      { cx: 910, cy: 180 },
+      { cx: 808, cy: 80 },
+      { cx: 808, cy: 280 },
+    ];
+  }
+  if (color === 'green') {
+    // Bottom-Left Corner (Green pawns on Moroccan zellige) - supports up to 8 pawns
+    return [
+      { cx: 141, cy: 726 },
+      { cx: 252, cy: 726 },
+      { cx: 141, cy: 833 },
+      { cx: 252, cy: 833 },
+      { cx: 95, cy: 780 },
+      { cx: 298, cy: 780 },
+      { cx: 196, cy: 680 },
+      { cx: 196, cy: 880 },
+    ];
+  }
+  // blue: Bottom-Right Corner (Blue pawns on Moroccan zellige) - supports up to 8 pawns
+  return [
+    { cx: 753, cy: 726 },
+    { cx: 863, cy: 726 },
+    { cx: 753, cy: 833 },
+    { cx: 863, cy: 833 },
+    { cx: 707, cy: 780 },
+    { cx: 910, cy: 780 },
+    { cx: 808, cy: 680 },
+    { cx: 808, cy: 880 },
+  ];
+}
+
+export function getGoalPawnCoordinates(
+  color: PlayerColor,
+  pawnIdx: number
+): { cx: number; cy: number } {
+  const spacingList = [-35, -25, -15, -5, 5, 15, 25, 35];
+  const spacing = spacingList[pawnIdx] || 0;
+  if (color === 'yellow') return { cx: 572, cy: 500 + spacing };
+  if (color === 'red') return { cx: 500 + spacing, cy: 428 };
+  if (color === 'green') return { cx: 428, cy: 500 + spacing };
+  return { cx: 500 + spacing, cy: 572 };
+}
+
+export function getEffectiveNestCoordinate(
+  color: PlayerColor,
+  pawnIndex: number = 0,
+  gameModeType?: string
+): { cx: number; cy: number } {
+  if (gameModeType === '1v1_classic') {
+    // Player 1 controls 4 Blue (0..3) + 4 Yellow (4..7) inside the Blue home area
+    if (color === 'blue') {
+      const bluePts = getNestPawnCoordinates('blue');
+      return bluePts[pawnIndex] || bluePts[0];
+    }
+    if (color === 'yellow') {
+      const bluePts = getNestPawnCoordinates('blue');
+      return bluePts[pawnIndex + 4] || bluePts[0];
+    }
+    // Player 2 controls 4 Red (0..3) + 4 Green (4..7) inside the Red home area
+    if (color === 'red') {
+      const redPts = getNestPawnCoordinates('red');
+      return redPts[pawnIndex] || redPts[0];
+    }
+    if (color === 'green') {
+      const redPts = getNestPawnCoordinates('red');
+      return redPts[pawnIndex + 4] || redPts[0];
+    }
+  }
+  const nestPts = getNestPawnCoordinates(color);
+  return nestPts[pawnIndex] || { cx: 500, cy: 500 };
+}
+
+export function getCellCenterCoordinates(
+  pos: number,
+  color: PlayerColor,
+  pawnIndex: number = 0,
+  occupantIdx: number = 0,
+  totalOccupants: number = 1,
+  gameModeType?: string
+): { cx: number; cy: number } {
+  if (pos === -1) {
+    return getEffectiveNestCoordinate(color, pawnIndex, gameModeType);
+  }
+
+  const routeColor: PlayerColor =
+    gameModeType === '1v1_classic'
+      ? color === 'blue' || color === 'yellow'
+        ? 'blue'
+        : 'red'
+      : color;
+  const cfg = COLOR_CONFIG[routeColor];
+  let cx = 500;
+  let cy = 500;
+
+  if (pos >= 1 && pos <= 68) {
+    const box = getTrackSquareGeometry(pos);
+    cx = box.cx;
+    cy = box.cy;
+    if (totalOccupants === 2) {
+      const offset = occupantIdx === 0 ? -20 : 20;
+      if (box.w > box.h) {
+        cx += offset;
+      } else {
+        cy += offset;
+      }
+    }
+  } else if (pos >= cfg.homeLaneStart && pos < cfg.homePitch) {
+    const stepIdx = pos - cfg.homeLaneStart + 1;
+    const box = getHomeLaneGeometry(routeColor, stepIdx);
+    cx = box.cx;
+    cy = box.cy;
+    if (totalOccupants === 2) {
+      const offset = occupantIdx === 0 ? -15 : 15;
+      if (box.w > box.h) {
+        cx += offset;
+      } else {
+        cy += offset;
+      }
+    }
+  } else if (pos === cfg.homePitch) {
+    const goalIdx =
+      gameModeType === '1v1_classic' && (color === 'yellow' || color === 'green')
+        ? pawnIndex + 4
+        : pawnIndex;
+    const goalPt = getGoalPawnCoordinates(routeColor, goalIdx);
+    cx = goalPt.cx;
+    cy = goalPt.cy;
+  }
+
+  return { cx, cy };
+}
+
+export const CORNER_BOX_BY_COLOR: Record<PlayerColor, { x: number; y: number; w: number; h: number }> = {
+  red: { x: 20, y: 20, w: 320, h: 320 },
+  yellow: { x: 660, y: 20, w: 320, h: 320 },
+  green: { x: 20, y: 660, w: 320, h: 320 },
+  blue: { x: 660, y: 660, w: 320, h: 320 },
+};
+
+export const MoroccanBoard: React.FC<MoroccanBoardProps> = ({
+  gameState,
+  legalMoves,
+  myColors,
+  onSelectMove,
+  activeReactions = [],
+  playerOrientationColor,
+  artworkRotation = 0,
+  rotationDegrees,
+  themeMode = 'reference',
+  animatingPawns = [],
+  pawnSize = 'normal',
+  isRollingDice = false,
+  onRollDice,
+  lang = 'darija',
+  onBoardDice = null,
+}) => {
+  const activeColor = PLAYER_ORDER[gameState.currentTurnIndex];
+  const isMyTurn = myColors.includes(activeColor) && gameState.status === 'PLAYING';
+  const [selectedPawnKey, setSelectedPawnKey] = useState<string | null>(null);
+
+  // Authoritatively compute legal moves fallback to guarantee pawns are selectable
+  // immediately upon dice roll even if prop propagation had a momentary microsecond delay
+  const effectiveLegalMoves = useMemo(() => {
+    if (legalMoves && legalMoves.length > 0) {
+      return legalMoves;
+    }
+    if (gameState.currentLegalMoves && gameState.currentLegalMoves.length > 0) {
+      return gameState.currentLegalMoves;
+    }
+    if (
+      gameState.status === 'PLAYING' &&
+      (gameState.diceRoll !== null || gameState.pendingBonus > 0)
+    ) {
+      return getValidMovesForCurrentState(gameState);
+    }
+    return [];
+  }, [legalMoves, gameState]);
+
+  useEffect(() => {
+    if (selectedPawnKey) {
+      const [selColor, selPawnIdxStr] = selectedPawnKey.split('-');
+      const exists = effectiveLegalMoves.some(
+        (m) => m.color === selColor && m.pawnIndex === Number(selPawnIdxStr)
+      );
+      if (!exists) {
+        setSelectedPawnKey(null);
+      }
+    }
+  }, [effectiveLegalMoves, gameState.currentTurnIndex]);
+
+  // 1. Explicit override angle (e.g. 0: default upright, or deliberate 90, 180, 270)
+  // 2. Otherwise deliberate player orientation color (ONLY if explicitly passed)
+  // 3. By default: strictly 0deg (authentic upright Moroccan Parchisi board).
+  const explicitDegrees = rotationDegrees !== undefined ? rotationDegrees : null;
+  const deliberatePlayerRotation = playerOrientationColor
+    ? (BOARD_ROTATION_BY_COLOR[playerOrientationColor] ?? 0)
+    : 0;
+  const baseArtworkRotation = artworkRotation ?? 0;
+
+  const totalRotation =
+    explicitDegrees !== null
+      ? ((explicitDegrees % 360) + 360) % 360
+      : ((baseArtworkRotation + deliberatePlayerRotation) % 360 + 360) % 360;
+
+  // Group active pawns by their board position so 2 pawns on the same cell sit neatly in the two cell circles
+  const pawnsByPos = new Map<
+    string,
+    Array<{ color: PlayerColor; pawnIndex: number; pos: number }>
+  >();
+  for (const color of PLAYER_ORDER) {
+    gameState.pawns[color].forEach((pos, pawnIndex) => {
+      if (pos !== -1) {
+        // Skip pawns currently hopping step-by-step; they are rendered in the dedicated animating layer
+        const isHopping = Boolean(
+          animatingPawns?.some((ap) => ap.color === color && ap.pawnIndex === pawnIndex)
+        );
+        if (isHopping) return;
+
+        const key = `${pos}`;
+        const arr = pawnsByPos.get(key) || [];
+        arr.push({ color, pawnIndex, pos });
+        pawnsByPos.set(key, arr);
+      }
+    });
+  }
+
+  const cornerReactionPositionClasses: Record<PlayerColor, string> = {
+    red: 'top-[12%] left-[12%]',
+    yellow: 'top-[12%] right-[12%]',
+    green: 'bottom-[12%] left-[12%]',
+    blue: 'bottom-[12%] right-[12%]',
+  };
+
+  const jewelGradIdByColor: Record<PlayerColor, string> = {
+    yellow: 'pawn-jewel-yellow',
+    blue: 'pawn-jewel-blue',
+    red: 'pawn-jewel-red',
+    green: 'pawn-jewel-green',
+  };
+
+  const jewelBorderByColor: Record<PlayerColor, string> = {
+    yellow: '#78350F',
+    blue: '#0F172A',
+    red: '#450A0A',
+    green: '#022C22',
+  };
+
+  return (
+    <div className="w-full max-w-[min(100%,660px)] aspect-square mx-auto rounded-xl overflow-hidden shadow-[0_12px_40px_rgba(0,0,0,0.7)] border-2 border-amber-900/60 bg-[#140D08] select-none relative shrink-0">
+      <div
+        className="w-full h-full relative origin-center"
+        style={
+          totalRotation !== 0
+            ? {
+                transform: `rotate(${totalRotation}deg)`,
+                transformOrigin: '50% 50%',
+              }
+            : undefined
+        }
+      >
+        {/* If Reference or Classic Theme is selected, render the authentic clean reference board photo */}
+        {(themeMode === 'reference' || themeMode === 'classic') && (
+          <img
+            src="/assets/aistudio/862466679_1430005298608667_1940363463135543086_n_981d44ee.webp"
+            width={1600}
+            height={1600}
+            alt="لوحة البارشيسي المغربي الأصلية"
+            referrerPolicy="no-referrer"
+            draggable={false}
+            className="w-full h-full block object-fill pointer-events-none select-none"
+          />
+        )}
+
+        {/* Unified 1000x1000 Interactive SVG Board & Pawns */}
+        <svg
+          viewBox="0 0 1000 1000"
+          preserveAspectRatio="xMidYMid meet"
+          className="absolute inset-0 w-full h-full block"
+          aria-label="لوحة البارشيسي المغربي التراثية التفاعلية"
+        >
+          <defs>
+            {/* 3D Royal Moroccan Jewel Cabochon Gradients for Pawns */}
+            <radialGradient id="pawn-jewel-yellow" cx="35%" cy="35%" r="65%">
+              <stop offset="0%" stopColor="#FEF08A" />
+              <stop offset="35%" stopColor="#F59E0B" />
+              <stop offset="75%" stopColor="#D97706" />
+              <stop offset="100%" stopColor="#78350F" />
+            </radialGradient>
+
+            <radialGradient id="pawn-jewel-blue" cx="35%" cy="35%" r="65%">
+              <stop offset="0%" stopColor="#BAE6FD" />
+              <stop offset="35%" stopColor="#3B82F6" />
+              <stop offset="75%" stopColor="#1D4ED8" />
+              <stop offset="100%" stopColor="#0F172A" />
+            </radialGradient>
+
+            <radialGradient id="pawn-jewel-red" cx="35%" cy="35%" r="65%">
+              <stop offset="0%" stopColor="#FECACA" />
+              <stop offset="35%" stopColor="#EF4444" />
+              <stop offset="75%" stopColor="#B91C1C" />
+              <stop offset="100%" stopColor="#450A0A" />
+            </radialGradient>
+
+            <radialGradient id="pawn-jewel-green" cx="35%" cy="35%" r="65%">
+              <stop offset="0%" stopColor="#BBF7D0" />
+              <stop offset="35%" stopColor="#10B981" />
+              <stop offset="75%" stopColor="#059669" />
+              <stop offset="100%" stopColor="#022C22" />
+            </radialGradient>
+
+            {/* Sunken Socket Gradients for Empty Pawns in Home Nest */}
+            <radialGradient id="nest-socket-red" cx="45%" cy="45%" r="65%">
+              <stop offset="0%" stopColor="#1E293B" />
+              <stop offset="55%" stopColor="#0F172A" />
+              <stop offset="100%" stopColor="#050810" />
+            </radialGradient>
+            <radialGradient id="nest-socket-yellow" cx="45%" cy="45%" r="65%">
+              <stop offset="0%" stopColor="#2E1A0F" />
+              <stop offset="55%" stopColor="#1C0E07" />
+              <stop offset="100%" stopColor="#0B0502" />
+            </radialGradient>
+            <radialGradient id="nest-socket-green" cx="45%" cy="45%" r="65%">
+              <stop offset="0%" stopColor="#2E1A0F" />
+              <stop offset="55%" stopColor="#1C0E07" />
+              <stop offset="100%" stopColor="#0B0502" />
+            </radialGradient>
+            <radialGradient id="nest-socket-blue" cx="45%" cy="45%" r="65%">
+              <stop offset="0%" stopColor="#1E293B" />
+              <stop offset="55%" stopColor="#0F172A" />
+              <stop offset="100%" stopColor="#050810" />
+            </radialGradient>
+
+            <linearGradient id="pawn-brass-base" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor="#FDE68A" />
+              <stop offset="35%" stopColor="#D4AF37" />
+              <stop offset="70%" stopColor="#9A7B1C" />
+              <stop offset="100%" stopColor="#5B4018" />
+            </linearGradient>
+
+            {/* Glowing Aura Filter for Legal Moves */}
+            <filter id="pawn-glow-emerald" x="-30%" y="-30%" width="160%" height="160%">
+              <feGaussianBlur stdDeviation="3.5" result="blur" />
+              <feComposite in="SourceGraphic" in2="blur" operator="over" />
+            </filter>
+            <filter id="pawn-glow-ruby" x="-30%" y="-30%" width="160%" height="160%">
+              <feGaussianBlur stdDeviation="3.5" result="blur" />
+              <feComposite in="SourceGraphic" in2="blur" operator="over" />
+            </filter>
+          </defs>
+
+          {/* Authentic Moroccan Heritage Vector Board Artwork */}
+          {themeMode === 'heritage' && (
+            <MoroccanHeritageBoardArt
+              activeTurnColor={activeColor}
+              isGamePlaying={gameState.status === 'PLAYING'}
+              counterRotation={-totalRotation}
+            />
+          )}
+
+          {/* In 1v1_classic, cover the 4 photographed sockets in the unused Yellow (top-right) and Green (bottom-left) corners */}
+          {gameState.gameModeType === '1v1_classic' &&
+            (['yellow', 'green'] as PlayerColor[]).map((unusedCornerColor) =>
+              getNestPawnCoordinates(unusedCornerColor)
+                .slice(0, 4)
+                .map((pt, idx) => (
+                  <g key={`unused-corner-empty-${unusedCornerColor}-${idx}`}>
+                    <circle cx={pt.cx} cy={pt.cy} r={39} fill="#0A0604" />
+                    <circle cx={pt.cx} cy={pt.cy} r={38} fill={`url(#nest-socket-${unusedCornerColor})`} />
+                    <circle cx={pt.cx} cy={pt.cy} r={36} fill="none" stroke="#000000" strokeWidth={3} opacity={0.65} />
+                    <circle cx={pt.cx} cy={pt.cy} r={37} fill="none" stroke="#D4AF37" strokeWidth={2.2} opacity={0.9} />
+                    <circle cx={pt.cx} cy={pt.cy} r={33} fill="none" stroke="#FDE68A" strokeWidth={0.8} opacity={0.5} strokeDasharray="3 3" />
+                    <circle cx={pt.cx} cy={pt.cy} r={5} fill="#D4AF37" stroke="#78350F" strokeWidth={1} />
+                  </g>
+                ))
+            )}
+
+          {/* Four Corner Home Bases: Interactive Nest Pawns */}
+          {PLAYER_ORDER.map((color) => {
+            const pawnCount = gameState.pawns[color]?.length ?? 0;
+            if (pawnCount === 0) return null;
+
+            return Array.from({ length: pawnCount }, (_, pawnIdx) => {
+              const pt = getEffectiveNestCoordinate(color, pawnIdx, gameState.gameModeType);
+              const isHopping = Boolean(
+                animatingPawns?.some((ap) => ap.color === color && ap.pawnIndex === pawnIdx)
+              );
+              const isInNest = gameState.pawns[color][pawnIdx] === -1 && !isHopping;
+              const legalMove = effectiveLegalMoves.find(
+                (m) => m.color === color && m.pawnIndex === pawnIdx && m.from === -1
+              );
+              const isInteractive = Boolean(legalMove && myColors.includes(color));
+
+              // Determine which corner socket gradient to use when a pawn vacates its home socket
+              const socketCornerColor: PlayerColor =
+                gameState.gameModeType === '1v1_classic'
+                  ? color === 'blue' || color === 'yellow'
+                    ? 'blue'
+                    : 'red'
+                  : color;
+
+              // If the pawn is released from home, render an empty sunken socket
+              if (!isInNest) {
+                return (
+                  <g key={`corner-empty-${color}-${pawnIdx}`}>
+                    {/* Dark backing to ensure 100% opacity over the photographed background */}
+                    <circle cx={pt.cx} cy={pt.cy} r={39} fill="#0A0604" />
+                    {/* Sunken socket dish matching the corner color */}
+                    <circle cx={pt.cx} cy={pt.cy} r={38} fill={`url(#nest-socket-${socketCornerColor})`} />
+                    {/* Inset shadow ring */}
+                    <circle cx={pt.cx} cy={pt.cy} r={36} fill="none" stroke="#000000" strokeWidth={3} opacity={0.65} />
+                    {/* Moroccan carved brass socket rim */}
+                    <circle cx={pt.cx} cy={pt.cy} r={37} fill="none" stroke="#D4AF37" strokeWidth={2.2} opacity={0.9} />
+                    <circle cx={pt.cx} cy={pt.cy} r={33} fill="none" stroke="#FDE68A" strokeWidth={0.8} opacity={0.5} strokeDasharray="3 3" />
+                    {/* Empty socket center brass pivot pin */}
+                    <circle cx={pt.cx} cy={pt.cy} r={5} fill="#D4AF37" stroke="#78350F" strokeWidth={1} />
+                  </g>
+                );
+              }
+
+              // Otherwise, render the active 3D jewel crowned pawn waiting inside home
+              return (
+                <g
+                  key={`corner-pawn-${color}-${pawnIdx}`}
+                  onClick={() => {
+                    if (!isInteractive) return;
+                    const nestMoves = effectiveLegalMoves.filter(
+                      (m) => m.color === color && m.pawnIndex === pawnIdx
+                    );
+                    if (nestMoves.length > 0) {
+                      onSelectMove(color, pawnIdx, nestMoves[0].to);
+                    } else {
+                      onSelectMove(color, pawnIdx);
+                    }
+                  }}
+                  style={{ cursor: isInteractive ? 'pointer' : 'default' }}
+                >
+                  {/* If the pawn can legally exit on a roll of 5, glowing exit aura ring */}
+                  {legalMove && (
+                    <>
+                      <circle
+                        cx={pt.cx}
+                        cy={pt.cy}
+                        r={43}
+                        fill="none"
+                        stroke="#10B981"
+                        strokeWidth={5}
+                        strokeDasharray="7 3"
+                        filter="url(#pawn-glow-emerald)"
+                      />
+                      <circle
+                        cx={pt.cx}
+                        cy={pt.cy}
+                        r={38}
+                        fill="#10B981"
+                        fillOpacity={0.25}
+                      />
+                    </>
+                  )}
+
+                  {/* Authentic 3D Royal Jewel Crown Pawn Image - Balanced to Green/Blue reference */}
+                  {(() => {
+                    const mult = PAWN_SIZE_MULTIPLIERS[pawnSize || 'normal'] || 1.0;
+                    const nestPawnSize = Math.round(74 * mult * PAWN_COLOR_SCALE[color]);
+                    return (
+                      <image
+                        href={PAWN_ASSETS[color]}
+                        x={pt.cx - nestPawnSize / 2}
+                        y={pt.cy - nestPawnSize / 2}
+                        width={nestPawnSize}
+                        height={nestPawnSize}
+                        preserveAspectRatio="xMidYMid meet"
+                        className="pointer-events-none drop-shadow-[0_4px_8px_rgba(0,0,0,0.65)]"
+                      />
+                    );
+                  })()}
+
+                  {/* Generous Touch Target for mobile phone taps */}
+                  <circle cx={pt.cx} cy={pt.cy} r={44} fill="transparent" />
+                </g>
+              );
+            });
+          })}
+
+          {/* Active Pawns on the 68 Track Squares, 4 Colored Home Lanes, and Central Pitch */}
+          {Array.from(pawnsByPos.entries()).map(([posKey, occupants]) => {
+            const pos = Number(posKey);
+
+            return occupants.map((occ, occIdx) => {
+              const { color, pawnIndex } = occ;
+              const routeColor: PlayerColor =
+                gameState.gameModeType === '1v1_classic'
+                  ? color === 'blue' || color === 'yellow'
+                    ? 'blue'
+                    : 'red'
+                  : color;
+              const cfg = COLOR_CONFIG[routeColor];
+
+              let cx = 500;
+              let cy = 500;
+
+              if (pos >= 1 && pos <= 68) {
+                const box = getTrackSquareGeometry(pos);
+                cx = box.cx;
+                cy = box.cy;
+
+                // When 2 pawns occupy the same square, align them with the two circles inside the square
+                if (occupants.length === 2) {
+                  const offset = occIdx === 0 ? -20 : 20;
+                  if (box.w > box.h) {
+                    cx += offset;
+                  } else {
+                    cy += offset;
+                  }
+                }
+              } else if (pos >= cfg.homeLaneStart && pos < cfg.homePitch) {
+                const stepIdx = pos - cfg.homeLaneStart + 1;
+                const box = getHomeLaneGeometry(routeColor, stepIdx);
+                cx = box.cx;
+                cy = box.cy;
+                if (occupants.length === 2) {
+                  const offset = occIdx === 0 ? -15 : 15;
+                  if (box.w > box.h) {
+                    cx += offset;
+                  } else {
+                    cy += offset;
+                  }
+                }
+              } else if (pos === cfg.homePitch) {
+                const goalIdx =
+                  gameState.gameModeType === '1v1_classic' && (color === 'yellow' || color === 'green')
+                    ? pawnIndex + 4
+                    : pawnIndex;
+                const goalPt = getGoalPawnCoordinates(routeColor, goalIdx);
+                cx = goalPt.cx;
+                cy = goalPt.cy;
+              }
+
+              // Prevent duplicate rendering & flickering: hide static pawn while in transit during animation
+              const isPawnInTransit = animatingPawns?.some(
+                (ap) => ap.color === color && ap.pawnIndex === pawnIndex
+              );
+              if (isPawnInTransit) {
+                return null;
+              }
+
+              const legalMove = effectiveLegalMoves.find(
+                (m) => m.color === color && m.pawnIndex === pawnIndex
+              );
+              const isSelectable = Boolean(legalMove && myColors.includes(color));
+
+              return (
+                <g
+                  key={`track-pawn-${color}-${pawnIndex}`}
+                  onClick={() => {
+                    if (!isSelectable) return;
+                    const pawnMoves = effectiveLegalMoves.filter(
+                      (m) => m.color === color && m.pawnIndex === pawnIndex
+                    );
+                    if (pawnMoves.length === 1) {
+                      onSelectMove(color, pawnIndex, pawnMoves[0].to);
+                    } else if (pawnMoves.length > 1) {
+                      if (selectedPawnKey === `${color}-${pawnIndex}`) {
+                        onSelectMove(color, pawnIndex);
+                        setSelectedPawnKey(null);
+                      } else {
+                        setSelectedPawnKey(`${color}-${pawnIndex}`);
+                      }
+                    }
+                  }}
+                  style={{ cursor: isSelectable ? 'pointer' : 'default' }}
+                >
+                  {/* Legal move glow ring */}
+                  {legalMove && (
+                    <circle
+                      cx={cx}
+                      cy={cy}
+                      r={22}
+                      fill="none"
+                      stroke={legalMove.isCaptureMove ? '#F43F5E' : '#10B981'}
+                      strokeWidth={4.5}
+                      strokeDasharray={legalMove.isCaptureMove ? 'none' : '5 2'}
+                      filter={
+                        legalMove.isCaptureMove
+                          ? 'url(#pawn-glow-ruby)'
+                          : 'url(#pawn-glow-emerald)'
+                      }
+                    />
+                  )}
+
+                  {/* Authentic 3D Royal Jewel Crown Pawn Image - Balanced to Green/Blue reference */}
+                  {(() => {
+                    const mult = PAWN_SIZE_MULTIPLIERS[pawnSize || 'normal'] || 1.0;
+                    const trackPawnSize = Math.round(50 * mult * PAWN_COLOR_SCALE[color]);
+                    return (
+                      <image
+                        href={PAWN_ASSETS[color]}
+                        x={cx - trackPawnSize / 2}
+                        y={cy - trackPawnSize / 2}
+                        width={trackPawnSize}
+                        height={trackPawnSize}
+                        preserveAspectRatio="xMidYMid meet"
+                        className="pointer-events-none drop-shadow-[0_3px_6px_rgba(0,0,0,0.7)]"
+                      />
+                    );
+                  })()}
+
+                  {/* Guard Emblem if this pawn is L3ASSAS (The Guard) */}
+                  {gameState.guardColor === color && (
+                    <g transform={`translate(${cx - 9}, ${cy - 24})`}>
+                      <rect width="18" height="11" rx="3" fill="#D97706" stroke="#FEF08A" strokeWidth="1" />
+                      <text x="9" y="8" fontSize="6.5" fontWeight="bold" fill="#000" textAnchor="middle">
+                        عساس
+                      </text>
+                    </g>
+                  )}
+
+                  {/* Team Badge in 2v2 mode */}
+                  {gameState.gameModeType === '2v2_team' && gameState.teamAssignments && (
+                    <g transform={`translate(${cx - 8}, ${cy - 22})`}>
+                      <rect
+                        width="16"
+                        height="10"
+                        rx="2"
+                        fill={gameState.teamAssignments[color] === 1 ? '#059669' : '#DC2626'}
+                        stroke="#FEF08A"
+                        strokeWidth="0.8"
+                      />
+                      <text x="8" y="7.5" fontSize="6.5" fontWeight="black" fill="#FFF" textAnchor="middle">
+                        T{gameState.teamAssignments[color]}
+                      </text>
+                    </g>
+                  )}
+
+                  {/* Touch Target for mobile phone taps */}
+                  <circle cx={cx} cy={cy} r={26} fill="transparent" />
+                </g>
+              );
+            });
+          })}
+
+          {/* Destination Markers Overlay when a pawn with multiple choices is selected */}
+          {selectedPawnKey && (() => {
+            const [selColor, selPawnIdxStr] = selectedPawnKey.split('-');
+            const selPawnIdx = Number(selPawnIdxStr);
+            const activeSelectedMoves = effectiveLegalMoves.filter(
+              (m) => m.color === selColor && m.pawnIndex === selPawnIdx
+            );
+
+            return (
+              <g className="destination-markers-layer">
+                {activeSelectedMoves.map((m, idx) => {
+                  const destCoord = getCellCenterCoordinates(
+                    m.to,
+                    m.color as PlayerColor,
+                    m.pawnIndex,
+                    0,
+                    1,
+                    gameState.gameModeType
+                  );
+                  const isCapture = m.isCaptureMove;
+
+                  return (
+                    <g
+                      key={`dest-choice-${m.color}-${m.pawnIndex}-${m.to}-${idx}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectMove(m.color, m.pawnIndex, m.to);
+                        setSelectedPawnKey(null);
+                      }}
+                      className="cursor-pointer"
+                    >
+                      {/* Pulsing landing halo */}
+                      <circle
+                        cx={destCoord.cx}
+                        cy={destCoord.cy}
+                        r={24}
+                        fill={isCapture ? 'rgba(239, 68, 68, 0.45)' : 'rgba(245, 158, 11, 0.45)'}
+                        stroke={isCapture ? '#EF4444' : '#F59E0B'}
+                        strokeWidth={3.5}
+                        strokeDasharray={isCapture ? 'none' : '4 2'}
+                        className="animate-pulse"
+                      />
+                      {/* Badge background */}
+                      <circle
+                        cx={destCoord.cx}
+                        cy={destCoord.cy}
+                        r={13}
+                        fill="#0F172A"
+                        stroke={isCapture ? '#EF4444' : '#F59E0B'}
+                        strokeWidth={2}
+                      />
+                      {/* Badge text */}
+                      <text
+                        x={destCoord.cx}
+                        y={destCoord.cy + 1}
+                        textAnchor="middle"
+                        dominantBaseline="central"
+                        fontSize={isCapture ? 11 : 12}
+                        fontWeight="900"
+                        fill={isCapture ? '#FCA5A5' : '#FDE68A'}
+                        className="pointer-events-none select-none"
+                      >
+                        {isCapture ? '⚔️' : `+${m.stepsUsed}`}
+                      </text>
+                      {/* Generous touch target */}
+                      <circle cx={destCoord.cx} cy={destCoord.cy} r={28} fill="transparent" />
+                    </g>
+                  );
+                })}
+              </g>
+            );
+          })()}
+
+          {/* Active Player Corner Base Halo (Smooth, prominent visual turn indicator) */}
+          {(() => {
+            if (gameState.status !== 'PLAYING') return null;
+            const haloCornerColor: PlayerColor =
+              gameState.gameModeType === '1v1_classic'
+                ? activeColor === 'blue' || activeColor === 'yellow'
+                  ? 'blue'
+                  : 'red'
+                : activeColor;
+            const cornerBox = CORNER_BOX_BY_COLOR[haloCornerColor];
+            if (!cornerBox) return null;
+            return (
+              <g className="transition-all duration-500 ease-in-out pointer-events-none">
+                <rect
+                  x={cornerBox.x}
+                  y={cornerBox.y}
+                  width={cornerBox.w}
+                  height={cornerBox.h}
+                  rx={28}
+                  fill={COLOR_CONFIG[haloCornerColor].hex}
+                  fillOpacity={0.08}
+                  stroke={COLOR_CONFIG[haloCornerColor].hex}
+                  strokeWidth={5.5}
+                  strokeDasharray="14 7"
+                  className="animate-pulse"
+                  style={{
+                    filter: `drop-shadow(0 0 12px ${COLOR_CONFIG[haloCornerColor].hex})`,
+                  }}
+                />
+                <rect
+                  x={cornerBox.x + 4}
+                  y={cornerBox.y + 4}
+                  width={cornerBox.w - 8}
+                  height={cornerBox.h - 8}
+                  rx={24}
+                  fill="none"
+                  stroke="#FDE68A"
+                  strokeWidth={1.5}
+                  opacity={0.7}
+                />
+              </g>
+            );
+          })()}
+
+          {/* Dedicated Step-by-Step Animating Pawns Layer (Aligned with Cell Centers) */}
+          {animatingPawns &&
+            animatingPawns.map((ap) => {
+              const pt = ap.isRanedGoal
+                ? { cx: 500, cy: 500 }
+                : getCellCenterCoordinates(
+                    ap.currentCell,
+                    ap.color,
+                    ap.pawnIndex,
+                    0,
+                    1,
+                    gameState.gameModeType
+                  );
+
+              if (ap.isRanedGoal) {
+                // Goal-scoring celebration animation for pawn named Raned inside the central net (الشبكة at cx: 500, cy: 500)
+                const mult = PAWN_SIZE_MULTIPLIERS[pawnSize || 'normal'] || 1.0;
+                const ranedSize = Math.round(72 * mult * PAWN_COLOR_SCALE[ap.color]);
+                return (
+                  <g key={`anim-raned-goal-${ap.color}-${ap.pawnIndex}`} className="pointer-events-none">
+                    {/* Golden central net celebration shockwaves */}
+                    <circle
+                      cx={500}
+                      cy={500}
+                      r={58}
+                      fill="none"
+                      stroke="#FBBF24"
+                      strokeWidth={3}
+                      strokeDasharray="6 3"
+                      className="animate-spin opacity-80"
+                      style={{ animationDuration: '4s' }}
+                    />
+                    <circle
+                      cx={500}
+                      cy={500}
+                      r={42}
+                      fill="#F59E0B"
+                      fillOpacity={0.35}
+                      stroke="#FEF08A"
+                      strokeWidth={2.5}
+                      className="animate-pulse"
+                    />
+                    {/* Raned Pawn Sprite centered in the goal net (الشبكة) */}
+                    <image
+                      href={PAWN_ASSETS[ap.color]}
+                      x={500 - ranedSize / 2}
+                      y={500 - ranedSize / 2 - 2}
+                      width={ranedSize}
+                      height={ranedSize}
+                      preserveAspectRatio="xMidYMid meet"
+                      className="drop-shadow-[0_12px_24px_rgba(251,191,36,0.9)] transition-transform duration-300 transform scale-110"
+                    />
+                    {/* Visual Goal Celebration Badge Aligned Above the Net */}
+                    <g transform="translate(500, 436)" className="animate-bounce">
+                      <rect
+                        x={-95}
+                        y={-18}
+                        width={190}
+                        height={34}
+                        rx={17}
+                        fill="#1C1008"
+                        stroke="#F59E0B"
+                        strokeWidth={2.5}
+                        className="drop-shadow-[0_6px_14px_rgba(0,0,0,0.9)]"
+                      />
+                      <text
+                        x={0}
+                        y={4}
+                        textAnchor="middle"
+                        fill="#FEF08A"
+                        fontSize={13}
+                        fontWeight="bold"
+                        letterSpacing="0.5px"
+                      >
+                        ⚽ راند فـ الشبكة! GOAL! 🥅
+                      </text>
+                    </g>
+                  </g>
+                );
+              }
+
+              return (
+                <g key={`anim-pawn-${ap.color}-${ap.pawnIndex}`} className="pointer-events-none">
+                  {/* Subtle landing ripple ring at cell center */}
+                  <circle
+                    cx={pt.cx}
+                    cy={pt.cy}
+                    r={26}
+                    fill={COLOR_CONFIG[ap.color].hex}
+                    fillOpacity={0.25}
+                    stroke={COLOR_CONFIG[ap.color].hex}
+                    strokeWidth={2.5}
+                  />
+                  {/* Pawn sprite with slight hop elevation and drop shadow - Balanced to Green/Blue reference */}
+                  {(() => {
+                    const mult = PAWN_SIZE_MULTIPLIERS[pawnSize || 'normal'] || 1.0;
+                    const animPawnSize = Math.round(54 * mult * PAWN_COLOR_SCALE[ap.color]);
+                    return (
+                      <image
+                        href={PAWN_ASSETS[ap.color]}
+                        x={pt.cx - animPawnSize / 2}
+                        y={pt.cy - animPawnSize / 2 - 4}
+                        width={animPawnSize}
+                        height={animPawnSize}
+                        preserveAspectRatio="xMidYMid meet"
+                        className="drop-shadow-[0_8px_16px_rgba(0,0,0,0.85)]"
+                      />
+                    );
+                  })()}
+                </g>
+              );
+            })}
+        </svg>
+
+
+
+
+        {/* Real-time Emoji Reaction Overlay above each player's corner */}
+        {PLAYER_ORDER.map((cornerColor) => {
+          const latestForCorner = [...activeReactions]
+            .reverse()
+            .find((r) => r.colors.includes(cornerColor));
+          if (!latestForCorner) return null;
+
+          return (
+            <div
+              key={`board-rx-${cornerColor}-${latestForCorner.id}`}
+              className={`pointer-events-none absolute z-30 ${cornerReactionPositionClasses[cornerColor]} animate-emoji-reaction flex flex-col items-center`}
+              style={
+                totalRotation !== 0
+                  ? {
+                      transform: `rotate(-${totalRotation}deg)`,
+                      transformOrigin: 'center center',
+                    }
+                  : undefined
+              }
+            >
+              <div
+                className="px-3 py-1.5 rounded-2xl bg-slate-950/95 border-2 shadow-2xl flex items-center gap-2"
+                style={{ borderColor: COLOR_CONFIG[cornerColor].hex }}
+              >
+                {latestForCorner.playerAvatar && (
+                  latestForCorner.playerAvatar.startsWith('data:') ||
+                  latestForCorner.playerAvatar.startsWith('http') ||
+                  latestForCorner.playerAvatar.startsWith('/') ? (
+                    <img
+                      src={latestForCorner.playerAvatar}
+                      alt=""
+                      className="w-5 h-5 rounded-full object-cover border border-amber-400 shrink-0"
+                    />
+                  ) : (
+                    <span className="text-base leading-none shrink-0">
+                      {latestForCorner.playerAvatar}
+                    </span>
+                  )
+                )}
+                <span className="text-2xl sm:text-3xl leading-none">{latestForCorner.emoji}</span>
+                <span className="text-xs font-extrabold text-white max-w-[84px] sm:max-w-[96px] truncate">
+                  {latestForCorner.playerName}
+                </span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {/* Centered 3D Realistic Dice on the Moroccan Game Table (Centered relative to the entire game board) */}
+      {onBoardDice?.visible && (
+        <div
+          key={`on-board-dice-${onBoardDice.rollKey}`}
+          data-testid="centered-board-dice-overlay"
+          className="absolute inset-0 z-30 pointer-events-none flex items-center justify-center overflow-visible"
+        >
+          <div
+            className={`transition-all duration-400 ease-in-out ${
+              onBoardDice.isExiting
+                ? 'opacity-0 scale-40 translate-y-28 sm:translate-y-40'
+                : 'opacity-100 scale-100 translate-y-0 animate-in zoom-in-75 duration-200'
+            }`}
+          >
+            <RealisticDice3D
+              value={onBoardDice.value}
+              pendingBonus={0}
+              isRolling={onBoardDice.isRolling}
+              isMyTurn={Boolean(isMyTurn)}
+              disabled={true}
+              onRoll={() => {}}
+              lang={lang}
+              activeColorHex={COLOR_CONFIG[activeColor]?.hex}
+              size="board"
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

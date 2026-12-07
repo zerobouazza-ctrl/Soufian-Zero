@@ -1,0 +1,21 @@
+{
+  "DEL-MVQJP0KB-3B2W": {
+    "code": "DEL-MVQJP0KB-3B2W",
+    "playerId": "test-123",
+    "status": "completed",
+    "deletedAt": 1793097062939
+  },
+  "DEL-MVQJPOIJ-8AJI": {
+    "code": "DEL-MVQJPOIJ-8AJI",
+    "facebookId": "fb-demo-mvqjpadu",
+    "playerId": "player-amin",
+    "status": "completed",
+    "deletedAt": 1793097093979
+  },
+  "FB-DEL-MVQJPXOJ-RHIP": {
+    "code": "FB-DEL-MVQJPXOJ-RHIP",
+    "facebookId": "123456789",
+    "status": "completed",
+    "deletedAt": 1793097105859
+  }
+}

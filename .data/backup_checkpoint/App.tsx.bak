@@ -1,0 +1,2503 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React, { useEffect, useRef, useState, useCallback } from 'react';
+import { io, Socket } from 'socket.io-client';
+import {
+  Copy,
+  Check,
+  Users,
+  Play,
+  RotateCcw,
+  RotateCw,
+  LogOut,
+  Trophy,
+  Bot,
+  Share2,
+  Sliders,
+  AlertTriangle,
+  Link as LinkIcon,
+  Wifi,
+  WifiOff,
+  PlusCircle,
+  ArrowRightCircle,
+  Sparkles,
+  Volume2,
+  VolumeX,
+  Bell,
+  Settings as SettingsIcon,
+  Home as HomeIcon,
+  BarChart3,
+  ShoppingBag,
+  User as UserIcon,
+  BookOpen,
+  Crown,
+  Award,
+  Gift,
+  X,
+  UserPlus,
+  Timer,
+  Flame,
+  MessageSquare,
+  ShoppingCart,
+  Mic,
+  Calendar,
+  Home,
+  Pause,
+} from 'lucide-react';
+import {
+  GameRoomState,
+  LegalMove,
+  PlayerColor,
+  PLAYER_ORDER,
+  COLOR_CONFIG,
+  MoroccanRulesConfig,
+  DEFAULT_MOROCCAN_RULES,
+  BOARD_ROTATION_BY_COLOR,
+  createInitialGameState,
+  getValidMovesForCurrentState,
+  getCurrentActiveColor,
+  GameModeType,
+  isPawnNamedRaned,
+} from './shared/parchisiEngine';
+import { MoroccanBoard, AnimatingPawnState } from './components/MoroccanBoard';
+import { RealisticDice3D } from './components/RealisticDice3D';
+import { DicePanel } from './components/DicePanel';
+import { VoiceChatBar, useRoomVoiceChat } from './components/VoiceChatBar';
+import { RulesDrawer } from './components/RulesDrawer';
+import { EmojiReactionBar, EmojiReactionEvent } from './components/EmojiReactionBar';
+import {
+  soundFX,
+  SoundCategoriesConfig,
+  DEFAULT_SOUND_CONFIG,
+} from './utils/soundSynthesizer';
+import { SoundSettingsModal } from './components/SoundSettingsModal';
+import { FriendsModal } from './components/FriendsModal';
+import {
+  LeaderboardModal,
+  RewardsModal,
+  GiftsModal,
+  ExitConfirmModal,
+  JoinCodeModal,
+  ShopModal,
+  ProfileModal,
+  StatsModal,
+  VictoryModal,
+} from './components/MoroccanModals';
+import { ChatDrawer, ChatMessage } from './components/ChatDrawer';
+import { PrivacyPolicyPage } from './components/PrivacyPolicyPage';
+import { DeleteMyDataPage } from './components/DeleteMyDataPage';
+import { TermsOfServicePage } from './components/TermsOfServicePage';
+import { MoroccanHomeScreen } from './components/MoroccanHomeScreen';
+import { MoroccanTableLobby } from './components/MoroccanTableLobby';
+import { MoroccanInGameView } from './components/MoroccanInGameView';
+import {
+  MoroccanBackButton,
+  GameModesView,
+  RoomLobbyView,
+  WaitingRoomView,
+  PauseMenuModal,
+  MatchResultView,
+  ProfileViewModal,
+  SettingsViewModal,
+  ShopViewModal,
+  FriendsViewModal,
+  EventsViewModal,
+  ClubsViewModal,
+  ChatAndVoiceModal,
+} from './components/MoroccanUnifiedViews';
+import { TableTierId, GameVariant } from './shared/tableTiers';
+import { ShareGameModal, triggerNativeOrModalShare } from './components/ShareGameModal';
+import { buildShareableGameUrl, getDeployedPublicBaseUrl } from './utils/shareLink';
+
+function safeGetLocal(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function safeSetLocal(key: string, val: string): void {
+  try {
+    localStorage.setItem(key, val);
+  } catch {
+    // ignore storage errors in restricted webviews
+  }
+}
+
+function safeGetSession(key: string): string | null {
+  try {
+    return sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function safeSetSession(key: string, val: string): void {
+  try {
+    sessionStorage.setItem(key, val);
+  } catch {
+    // ignore storage errors in restricted webviews
+  }
+}
+
+function safeRemoveSession(key: string): void {
+  try {
+    sessionStorage.removeItem(key);
+  } catch {
+    // ignore storage errors in restricted webviews
+  }
+}
+
+function safeRemoveLocal(key: string): void {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // ignore storage errors in restricted webviews
+  }
+}
+
+function getOrCreatePlayerId(): string {
+  const key = 'moroccan_parchisi_player_id';
+  let id = safeGetLocal(key) || safeGetSession(key);
+  if (!id) {
+    id = `mp-${Date.now()}-${Math.random().toString(36).substring(2, 8)}`;
+    safeSetLocal(key, id);
+    safeSetSession(key, id);
+  } else {
+    safeSetLocal(key, id);
+    safeSetSession(key, id);
+  }
+  return id;
+}
+
+interface InvitedRoomPreview {
+  exists: boolean;
+  roomCode?: string;
+  mode?: 2 | 4;
+  status?: string;
+  playerCount?: number;
+  maxPlayers?: number;
+  isFull?: boolean;
+  hostName?: string;
+  errorDarija?: string;
+  errorMSA?: string;
+}
+
+const PIP_POSITIONS: Record<number, Array<[number, number]>> = {
+  1: [[50, 50]],
+  2: [
+    [28, 28],
+    [72, 72],
+  ],
+  3: [
+    [25, 25],
+    [50, 50],
+    [75, 75],
+  ],
+  4: [
+    [28, 28],
+    [72, 28],
+    [28, 72],
+    [72, 72],
+  ],
+  5: [
+    [26, 26],
+    [74, 26],
+    [50, 50],
+    [26, 74],
+    [74, 74],
+  ],
+  6: [
+    [28, 24],
+    [72, 24],
+    [28, 50],
+    [72, 50],
+    [28, 76],
+    [72, 76],
+  ],
+};
+
+export default function App() {
+  const [currentPath, setCurrentPath] = useState<string>(() => {
+    return typeof window !== 'undefined' ? window.location.pathname : '/';
+  });
+
+  useEffect(() => {
+    const handlePopState = () => {
+      setCurrentPath(window.location.pathname);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  if (currentPath === '/privacy-policy' || currentPath === '/privacy-policy/') {
+    return <PrivacyPolicyPage />;
+  }
+
+  if (currentPath === '/delete-my-data' || currentPath === '/delete-my-data/') {
+    return <DeleteMyDataPage />;
+  }
+
+  if (currentPath === '/terms' || currentPath === '/terms/') {
+    return <TermsOfServicePage />;
+  }
+
+  const [playerId] = useState<string>(getOrCreatePlayerId);
+  const [playerName, setPlayerName] = useState<string>(
+    () => safeGetLocal('moroccan_parchisi_name') || ''
+  );
+  const [playerAvatar, setPlayerAvatar] = useState<string>(
+    () => safeGetLocal('moroccan_parchisi_avatar') || '👑'
+  );
+  const [pawnSize, setPawnSize] = useState<'small' | 'normal' | 'large'>(() => {
+    const saved = safeGetLocal('moroccan_parchisi_pawn_size');
+    if (saved === 'small' || saved === 'normal' || saved === 'large') return saved;
+    return 'normal';
+  });
+  const [showChatDrawer, setShowChatDrawer] = useState<boolean>(false);
+  const showChatDrawerRef = useRef<boolean>(false);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [unreadChatCount, setUnreadChatCount] = useState<number>(0);
+  const [showVictoryModal, setShowVictoryModal] = useState<boolean>(false);
+  const victoryAnnouncedRef = useRef<boolean>(false);
+  const [joinCodeInput, setJoinCodeInput] = useState<string>('');
+  const [invitedCodeFromUrl, setInvitedCodeFromUrl] = useState<string | null>(null);
+  const [invitedRoomInfo, setInvitedRoomInfo] = useState<InvitedRoomPreview | null>(null);
+  const [selectedMode, setSelectedMode] = useState<2 | 3 | 4>(4);
+  const [lang, setLang] = useState<'darija' | 'msa'>('darija');
+  const [soundConfig, setSoundConfig] = useState<SoundCategoriesConfig>(() => ({
+    ...soundFX.config,
+  }));
+  const [showSoundModal, setShowSoundModal] = useState<boolean>(false);
+  const [showRulesModal, setShowRulesModal] = useState<boolean>(false);
+  const [showFriendsModal, setShowFriendsModal] = useState<boolean>(false);
+  const [showLeaderboardModal, setShowLeaderboardModal] = useState<boolean>(false);
+  const [showRewardsModal, setShowRewardsModal] = useState<boolean>(false);
+  const [showGiftsModal, setShowGiftsModal] = useState<boolean>(false);
+  const [showExitConfirmModal, setShowExitConfirmModal] = useState<boolean>(false);
+  const [showJoinCodeModal, setShowJoinCodeModal] = useState<boolean>(false);
+  const [showShopModal, setShowShopModal] = useState<boolean>(false);
+  const [showProfileModal, setShowProfileModal] = useState<boolean>(false);
+  const [showStatsModal, setShowStatsModal] = useState<boolean>(false);
+  const [activeNavTab, setActiveNavTab] = useState<'home' | 'stats' | 'rooms' | 'shop' | 'profile'>('home');
+  const [currentView, setCurrentView] = useState<'home' | 'game_modes' | 'lobby' | 'room_lobby' | 'waiting_room' | 'game'>('home');
+  const currentViewRef = useRef(currentView);
+  useEffect(() => {
+    currentViewRef.current = currentView;
+  }, [currentView]);
+  const [pendingRoomCode, setPendingRoomCode] = useState<string>('');
+  const [lobbyMode, setLobbyMode] = useState<2 | 3 | 4>(2);
+  const [lobbyGameModeType, setLobbyGameModeType] = useState<GameModeType>('1v1_classic');
+  const [selectedTableTier, setSelectedTableTier] = useState<TableTierId>('beginner');
+  const [showPauseMenuModal, setShowPauseMenuModal] = useState<boolean>(false);
+  const [showSettingsViewModal, setShowSettingsViewModal] = useState<boolean>(false);
+  const [showEventsViewModal, setShowEventsViewModal] = useState<boolean>(false);
+  const [showClubsViewModal, setShowClubsViewModal] = useState<boolean>(false);
+  const [showChatAndVoiceModal, setShowChatAndVoiceModal] = useState<boolean>(false);
+  const [showShareGameModal, setShowShareGameModal] = useState<boolean>(false);
+  const [isVoiceActive, setIsVoiceActive] = useState<boolean>(false);
+
+  const [playerCoins, setPlayerCoins] = useState<number>(() => {
+    const saved = safeGetLocal('moroccan_parchisi_coins');
+    return saved ? parseInt(saved, 10) : 5200;
+  });
+  const [playerGems, setPlayerGems] = useState<number>(() => {
+    const saved = safeGetLocal('moroccan_parchisi_gems');
+    return saved ? parseInt(saved, 10) : 25000;
+  });
+  const [playerLevel, setPlayerLevel] = useState<number>(() => {
+    const saved = safeGetLocal('moroccan_parchisi_level');
+    return saved ? parseInt(saved, 10) : 15;
+  });
+  const [playerXp, setPlayerXp] = useState<number>(() => {
+    const saved = safeGetLocal('moroccan_parchisi_xp');
+    return saved ? parseInt(saved, 10) : 24;
+  });
+
+  const [isFacebookConnected, setIsFacebookConnected] = useState<boolean>(() => {
+    return safeGetLocal('moroccan_parchisi_fb_auth') === 'true';
+  });
+  const [facebookProfile, setFacebookProfile] = useState<{
+    name: string;
+    avatar: string;
+    email?: string;
+    id?: string;
+  } | null>(() => {
+    const saved = safeGetLocal('moroccan_parchisi_fb_profile');
+    if (saved) {
+      try {
+        return JSON.parse(saved);
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  });
+  const [incomingInvite, setIncomingInvite] = useState<{
+    inviteId: string;
+    fromPlayerId: string;
+    fromPlayerName: string;
+    fromPlayerAvatar: string;
+    roomCode: string;
+    mode: number;
+  } | null>(null);
+
+  const [roomState, setRoomState] = useState<GameRoomState | null>(null);
+  const [legalMoves, setLegalMoves] = useState<LegalMove[]>([]);
+  const [activeReactions, setActiveReactions] = useState<EmojiReactionEvent[]>([]);
+  const [errorToast, setErrorToast] = useState<string | null>(null);
+  const [copiedCode, setCopiedCode] = useState<boolean>(false);
+  const [copiedLink, setCopiedLink] = useState<boolean>(false);
+  const [isRollingAnim, setIsRollingAnim] = useState<boolean>(false);
+  const [socketConnected, setSocketConnected] = useState<boolean>(false);
+  const [manualRotationOffset, setManualRotationOffset] = useState<number>(0);
+  const [themeMode, setThemeMode] = useState<'reference' | 'heritage' | 'classic'>(() => {
+    const saved = safeGetLocal('moroccan_parchisi_theme');
+    if (saved === 'heritage' || saved === 'classic' || saved === 'reference') return saved;
+    return 'reference';
+  });
+
+  const handleToggleTheme = () => {
+    const next = themeMode === 'reference' ? 'heritage' : themeMode === 'heritage' ? 'classic' : 'reference';
+    setThemeMode(next);
+    safeSetLocal('moroccan_parchisi_theme', next);
+  };
+
+  const socketRef = useRef<Socket | null>(null);
+  const langRef = useRef(lang);
+  useEffect(() => {
+    langRef.current = lang;
+  }, [lang]);
+  const latestStateSeqRef = useRef<number>(0);
+  const prevHistoryIdRef = useRef<string | null>(null);
+  const [animatingPawns, setAnimatingPawns] = useState<AnimatingPawnState[]>([]);
+  const animationTimeoutsRef = useRef<NodeJS.Timeout[]>([]);
+  const [onBoardDice, setOnBoardDice] = useState<{
+    visible: boolean;
+    value: number | null;
+    isRolling: boolean;
+    isExiting: boolean;
+    rollKey: number;
+  } | null>(null);
+  const onBoardDiceTimeoutsRef = useRef<NodeJS.Timeout[]>([]);
+  const lastActiveRollRef = useRef<number | null>(null);
+
+  const clearOnBoardDice = useCallback(() => {
+    onBoardDiceTimeoutsRef.current.forEach((t) => clearTimeout(t));
+    onBoardDiceTimeoutsRef.current = [];
+    setOnBoardDice(null);
+  }, []);
+
+  const triggerOnBoardDice = useCallback((rolledValue: number) => {
+    // Clear any previous timeouts immediately for a clean reset
+    onBoardDiceTimeoutsRef.current.forEach((t) => clearTimeout(t));
+    onBoardDiceTimeoutsRef.current = [];
+
+    const safeValue = Math.min(6, Math.max(1, rolledValue || 1));
+    const rollKey = Date.now();
+
+    // 1. Tossing stage: 3D tumbling & bouncing directly on Moroccan board table (0-700ms)
+    setOnBoardDice({
+      visible: true,
+      value: safeValue,
+      isRolling: true,
+      isExiting: false,
+      rollKey,
+    });
+    setIsRollingAnim(true);
+
+    // 2. Impact & settle on authoritative face; clear numeric badge pops up (at 700ms)
+    const landTimeout = setTimeout(() => {
+      setIsRollingAnim(false);
+      setOnBoardDice((prev) => {
+        if (!prev || prev.rollKey !== rollKey) return prev;
+        return {
+          ...prev,
+          value: safeValue,
+          isRolling: false,
+          isExiting: false,
+        };
+      });
+    }, 700);
+
+    // 3. Clear readable display for ~900ms, then initiate smooth exit transition (at 1600ms)
+    const exitTimeout = setTimeout(() => {
+      setOnBoardDice((prev) => {
+        if (!prev || prev.rollKey !== rollKey) return prev;
+        return {
+          ...prev,
+          isExiting: true,
+        };
+      });
+    }, 1600);
+
+    // 4. Fully unmount 3D dice from board, restoring original clean table view (at 1900ms)
+    const removeTimeout = setTimeout(() => {
+      setOnBoardDice((prev) => {
+        if (!prev || prev.rollKey !== rollKey) return prev;
+        return null;
+      });
+    }, 1900);
+
+    onBoardDiceTimeoutsRef.current.push(landTimeout, exitTimeout, removeTimeout);
+  }, []);
+
+  const [remainingSeconds, setRemainingSeconds] = useState<number>(30);
+  const turnTimeoutSentForTurnKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!roomState || roomState.status !== 'PLAYING' || !roomState.turnStartTime) {
+      setRemainingSeconds(roomState?.turnDurationSeconds || 30);
+      return;
+    }
+    const updateTimer = () => {
+      const duration = roomState.turnDurationSeconds || 30;
+      const elapsed = Math.floor((Date.now() - (roomState.turnStartTime || Date.now())) / 1000);
+      const left = Math.max(0, duration - elapsed);
+      setRemainingSeconds(left);
+    };
+    updateTimer();
+    const interval = setInterval(updateTimer, 250);
+    return () => clearInterval(interval);
+  }, [
+    roomState?.turnStartTime,
+    roomState?.status,
+    roomState?.turnDurationSeconds,
+    roomState?.currentTurnIndex,
+    roomState?.stateSeq,
+  ]);
+
+  // AudioContext mobile unlocking on user gesture
+  useEffect(() => {
+    const unlock = () => {
+      soundFX.unlockAudio();
+    };
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('touchstart', unlock, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('touchstart', unlock);
+    };
+  }, []);
+
+  // Turn tracking & immediate turn notifications (Sound + Mobile Vibration)
+  const lastNotifiedTurnKeyRef = useRef<string | null>(null);
+  const lastPlayedTickRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!roomState || roomState.status !== 'PLAYING') {
+      soundFX.stopTimerSounds();
+      return;
+    }
+
+    const currentTurnKey = `${roomState.roomCode || 'local'}-${roomState.currentTurnIndex}-${roomState.turnStartTime || 0}`;
+    if (lastNotifiedTurnKeyRef.current !== currentTurnKey) {
+      lastNotifiedTurnKeyRef.current = currentTurnKey;
+      lastPlayedTickRef.current = null;
+      turnTimeoutSentForTurnKeyRef.current = null;
+      soundFX.stopTimerSounds();
+
+      const activeColor = getCurrentActiveColor(roomState);
+      const mySlot = roomState.players.find((p) => p.playerId === playerId);
+      const isMyTurn = Boolean(mySlot && mySlot.assignedColors.includes(activeColor));
+
+      // Immediately notify player once per turn: chime + phone vibration
+      soundFX.playTurnNotification(isMyTurn);
+    }
+  }, [roomState?.roomCode, roomState?.currentTurnIndex, roomState?.turnStartTime, roomState?.status, playerId]);
+
+  // Turn timer countdown sounds: exact 10, 9, 8, 7, 6, 5, 4, 3, 2, 1 warning ticks, Time's Up sound & Auto Play trigger
+  useEffect(() => {
+    if (!roomState || roomState.status !== 'PLAYING') {
+      soundFX.stopTimerSounds();
+      return;
+    }
+
+    const currentTurnKey = `${roomState.roomCode || 'local'}-${roomState.currentTurnIndex}-${roomState.turnStartTime || 0}`;
+
+    if (remainingSeconds <= 10 && remainingSeconds >= 1) {
+      if (lastPlayedTickRef.current !== remainingSeconds) {
+        lastPlayedTickRef.current = remainingSeconds;
+        soundFX.playTimerWarningTick(remainingSeconds);
+      }
+    } else if (remainingSeconds === 0) {
+      if (lastPlayedTickRef.current !== 0) {
+        lastPlayedTickRef.current = 0;
+        soundFX.playTimesUpSound();
+      }
+
+      // Safely signal turn timeout to server immediately if player did not complete move
+      // Fires once per turnKey and automatically resets on every single turn!
+      if (turnTimeoutSentForTurnKeyRef.current !== currentTurnKey) {
+        turnTimeoutSentForTurnKeyRef.current = currentTurnKey;
+        if (socketRef.current && roomState.roomCode) {
+          socketRef.current.emit('player_turn_timeout', {
+            roomCode: roomState.roomCode,
+            playerId,
+          });
+        }
+      }
+    } else if (remainingSeconds > 10) {
+      lastPlayedTickRef.current = null;
+    }
+  }, [
+    remainingSeconds,
+    roomState?.status,
+    roomState?.roomCode,
+    roomState?.currentTurnIndex,
+    roomState?.turnStartTime,
+    playerId,
+  ]);
+
+  // Detect ?room=CODE or ?code=CODE in URL when friend opens invite link
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const roomParam = (params.get('room') || params.get('code') || '').trim().toUpperCase();
+    if (roomParam) {
+      setJoinCodeInput(roomParam);
+      setInvitedCodeFromUrl(roomParam);
+      setPendingRoomCode(roomParam);
+      safeSetSession('moroccan_parchisi_room', roomParam);
+      fetch(`/api/room/${encodeURIComponent(roomParam)}?playerId=${encodeURIComponent(playerId)}`)
+        .then(async (r) => {
+          const data = await r.json();
+          setInvitedRoomInfo(data);
+          if (!r.ok && data.errorDarija) {
+            setErrorToast(lang === 'darija' ? data.errorDarija : data.errorMSA);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [lang, playerId]);
+
+  // Detect OAuth callback return (?login=success or ?login=error) for mobile Safari and full-window OAuth redirects
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const loginStatus = params.get('login');
+    const loginError = params.get('error');
+
+    if (loginStatus === 'success') {
+      try {
+        const preservedRoom = params.get('room') || params.get('code');
+        const cleanUrl = preservedRoom
+          ? `${window.location.pathname}?room=${encodeURIComponent(preservedRoom.trim().toUpperCase())}`
+          : window.location.pathname;
+        window.history.replaceState({}, document.title, cleanUrl);
+      } catch {}
+
+      const savedProfile = safeGetLocal('moroccan_parchisi_fb_profile');
+      let parsedUser: any = null;
+      if (savedProfile) {
+        try {
+          parsedUser = JSON.parse(savedProfile);
+        } catch {}
+      }
+
+      const displayName = parsedUser?.name || safeGetLocal('moroccan_parchisi_name') || 'لاعب فيسبوك';
+      const displayAvatar = parsedUser?.avatar || safeGetLocal('moroccan_parchisi_avatar') || '👑';
+
+      setIsFacebookConnected(true);
+      if (parsedUser) {
+        setFacebookProfile(parsedUser);
+      }
+      setPlayerName(displayName);
+      setPlayerAvatar(displayAvatar);
+
+      soundFX.playGoalFanfare();
+      setErrorToast(
+        lang === 'darija'
+          ? `🇲🇦 مرحباً بك ${displayName}! تم تسجيل الدخول عبر فيسبوك بنجاح.`
+          : `🇲🇦 أهلاً بك ${displayName}! تم تسجيل الدخول عبر فيسبوك بنجاح.`
+      );
+      setTimeout(() => setErrorToast(null), 6000);
+
+      // Synchronize with server /api/auth/me
+      fetch(`/api/auth/me?playerId=${encodeURIComponent(playerId)}`)
+        .then((r) => r.json())
+        .then((data) => {
+          if (data?.authenticated && data?.user) {
+            setIsFacebookConnected(true);
+            setFacebookProfile(data.user);
+            if (data.user.name) {
+              setPlayerName(data.user.name);
+              safeSetLocal('moroccan_parchisi_name', data.user.name);
+            }
+            if (data.user.avatar) {
+              setPlayerAvatar(data.user.avatar);
+              safeSetLocal('moroccan_parchisi_avatar', data.user.avatar);
+            }
+          }
+        })
+        .catch(() => {});
+
+      if (socketRef.current?.connected) {
+        socketRef.current.emit('player_presence', {
+          playerId,
+          name: displayName,
+          avatar: displayAvatar,
+          facebookId: parsedUser?.facebookId || parsedUser?.id,
+          isFacebookAuth: true,
+          currentRoomCode: roomState?.roomCode,
+          inGame: roomState?.status === 'PLAYING',
+        });
+      }
+    } else if (loginStatus === 'error') {
+      try {
+        const cleanUrl = window.location.pathname;
+        window.history.replaceState({}, document.title, cleanUrl);
+      } catch {}
+
+      const msg = loginError ? decodeURIComponent(loginError) : 'تعذر إتمام تسجيل الدخول';
+      setErrorToast(
+        lang === 'darija'
+          ? `فشل تسجيل الدخول عبر فيسبوك: ${msg}`
+          : `فشل تسجيل الدخول عبر فيسبوك: ${msg}`
+      );
+      setTimeout(() => setErrorToast(null), 6000);
+    }
+  }, [lang, playerId, roomState?.roomCode, roomState?.status]);
+
+  // Synchronize Facebook login when user returns to game tab (focus / visibilitychange)
+  useEffect(() => {
+    const handleFocusCheck = () => {
+      if (!isFacebookConnected) {
+        const savedAuth = safeGetLocal('moroccan_parchisi_fb_auth');
+        if (savedAuth === 'true') {
+          const savedProfile = safeGetLocal('moroccan_parchisi_fb_profile');
+          let parsedUser: any = null;
+          if (savedProfile) {
+            try {
+              parsedUser = JSON.parse(savedProfile);
+            } catch {}
+          }
+          const displayName = parsedUser?.name || safeGetLocal('moroccan_parchisi_name') || 'لاعب فيسبوك';
+          const displayAvatar = parsedUser?.avatar || safeGetLocal('moroccan_parchisi_avatar') || '👑';
+
+          setIsFacebookConnected(true);
+          if (parsedUser) setFacebookProfile(parsedUser);
+          setPlayerName(displayName);
+          setPlayerAvatar(displayAvatar);
+
+          soundFX.playGoalFanfare();
+          setErrorToast(
+            lang === 'darija'
+              ? `🇲🇦 مرحباً بك ${displayName}! تم تسجيل الدخول عبر فيسبوك بنجاح.`
+              : `🇲🇦 أهلاً بك ${displayName}! تم تسجيل الدخول عبر فيسبوك بنجاح.`
+          );
+          setTimeout(() => setErrorToast(null), 5000);
+
+          if (socketRef.current?.connected) {
+            socketRef.current.emit('player_presence', {
+              playerId,
+              name: displayName,
+              avatar: displayAvatar,
+              facebookId: parsedUser?.facebookId || parsedUser?.id,
+              isFacebookAuth: true,
+              currentRoomCode: roomState?.roomCode,
+              inGame: roomState?.status === 'PLAYING',
+            });
+          }
+        }
+      }
+    };
+
+    window.addEventListener('focus', handleFocusCheck);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        handleFocusCheck();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      window.removeEventListener('focus', handleFocusCheck);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [isFacebookConnected, lang, playerId, roomState?.roomCode, roomState?.status]);
+
+  useEffect(() => {
+    const socket = io({
+      path: '/api/socket',
+      transports: ['polling', 'websocket'],
+      reconnection: true,
+      reconnectionAttempts: Infinity,
+      reconnectionDelay: 800,
+    });
+    socketRef.current = socket;
+
+    socket.on('connect', () => {
+      setSocketConnected(true);
+      const urlParams = new URLSearchParams(window.location.search);
+      const urlRoom = (urlParams.get('room') || urlParams.get('code') || '').trim().toUpperCase();
+      const savedRoom = urlRoom || safeGetSession('moroccan_parchisi_room') || safeGetLocal('moroccan_parchisi_room');
+      const savedName = safeGetLocal('moroccan_parchisi_name') || 'لاعب';
+      socket.emit('player_presence', {
+        playerId,
+        name: savedName,
+        avatar: playerAvatar,
+        facebookId: facebookProfile?.id,
+        isFacebookAuth: isFacebookConnected,
+        currentRoomCode: savedRoom || undefined,
+        inGame: false,
+      });
+      if (savedRoom) {
+        fetch(`/api/room/${encodeURIComponent(savedRoom)}?playerId=${encodeURIComponent(playerId)}`)
+          .then(async (r) => {
+            if (!r.ok) {
+              if (!urlRoom) {
+                safeRemoveSession('moroccan_parchisi_room');
+                safeRemoveLocal('moroccan_parchisi_room');
+              }
+              return;
+            }
+            const data = await r.json();
+            if (data && data.exists && !data.isFull) {
+              socket.emit('join_room', {
+                roomCode: savedRoom,
+                playerId,
+                playerName: savedName,
+                avatar: playerAvatar,
+              });
+            }
+          })
+          .catch(() => {});
+      }
+    });
+
+    socket.on('disconnect', () => {
+      setSocketConnected(false);
+    });
+
+    // Real-time Online Friends Invitation Events
+    socket.on('incoming_friend_invite', (invite: {
+      inviteId: string;
+      fromPlayerId: string;
+      fromPlayerName: string;
+      fromPlayerAvatar: string;
+      roomCode: string;
+      mode: number;
+    }) => {
+      setIncomingInvite(invite);
+      soundFX.playReactionPop();
+    });
+
+    socket.on('friend_invite_result', ({ accept, targetPlayerName }: { accept: boolean; targetPlayerName: string }) => {
+      if (accept) {
+        soundFX.playGoalFanfare();
+        setErrorToast(
+          langRef.current === 'darija'
+            ? `🎉 قبل ${targetPlayerName} دعوتك ودخل للطاولة!`
+            : `🎉 قبل ${targetPlayerName} دعوتك وانضم للطاولة!`
+        );
+      } else {
+        setErrorToast(
+          langRef.current === 'darija'
+            ? `اعتذر ${targetPlayerName} عن قبول الدعوة.`
+            : `اعتذر ${targetPlayerName} عن قبول الدعوة.`
+        );
+      }
+      setTimeout(() => setErrorToast(null), 5000);
+    });
+
+    socket.on('friend_invite_cancelled', ({ inviteId }: { inviteId: string }) => {
+      setIncomingInvite((prev) => (prev?.inviteId === inviteId ? null : prev));
+    });
+
+    socket.on('friend_invite_accepted_join', ({ roomCode }: { roomCode: string }) => {
+      handleDirectJoinCode(roomCode);
+    });
+
+    socket.on(
+      'room_state',
+      ({ state, legalMoves: moves }: { state: GameRoomState; legalMoves: LegalMove[] }) => {
+        // Discard out-of-order or stale broadcast states to eliminate backward jumps
+        if (state.stateSeq && latestStateSeqRef.current && state.stateSeq < latestStateSeqRef.current) {
+          return;
+        }
+        if (state.stateSeq) {
+          latestStateSeqRef.current = Math.max(latestStateSeqRef.current, state.stateSeq);
+        }
+
+        setRoomState(state);
+        setPendingRoomCode(state.roomCode);
+        if (state.mode) {
+          setSelectedMode(state.mode);
+          setLobbyMode(state.mode);
+        }
+        if (state.gameModeType) {
+          setLobbyGameModeType(state.gameModeType);
+        }
+        if (state.tableTier) {
+          setSelectedTableTier(state.tableTier as TableTierId);
+        }
+
+        // Synchronize active screen for both Host and Guest when joining or starting a match
+        if (state.status === 'WAITING') {
+          if (['home', 'game_modes', 'lobby'].includes(currentViewRef.current)) {
+            setCurrentView('room_lobby');
+          }
+        } else if (state.status === 'PLAYING') {
+          if (['home', 'game_modes', 'lobby', 'room_lobby', 'waiting_room'].includes(currentViewRef.current)) {
+            setCurrentView('game');
+          }
+        }
+
+        // Robust legal moves resolution: prefer moves from server payload, then state.currentLegalMoves, then engine computation fallback if roll active
+        const resolvedMoves =
+          Array.isArray(moves) && moves.length > 0
+            ? moves
+            : state.currentLegalMoves && state.currentLegalMoves.length > 0
+            ? state.currentLegalMoves
+            : state.status === 'PLAYING' && (state.diceRoll !== null || state.pendingBonus > 0)
+            ? getValidMovesForCurrentState(state)
+            : [];
+        setLegalMoves(resolvedMoves);
+
+        // When a new dice roll is ready for pawn movement, ensure any lingering hopping animation is cleared
+        if (state.diceRoll !== null || state.pendingBonus > 0) {
+          animationTimeoutsRef.current.forEach((t) => clearTimeout(t));
+          animationTimeoutsRef.current = [];
+          setAnimatingPawns([]);
+        }
+
+        safeSetSession('moroccan_parchisi_room', state.roomCode);
+        safeSetLocal('moroccan_parchisi_room', state.roomCode);
+
+        // Synchronize board design theme across all connected room participants
+        if (state.rules?.boardTheme) {
+          setThemeMode(state.rules.boardTheme);
+        }
+
+        // Update browser URL query param cleanly so user can copy address bar URL too
+        try {
+          const url = new URL(window.location.href);
+          if (url.searchParams.get('room') !== state.roomCode) {
+            url.searchParams.set('room', state.roomCode);
+            window.history.replaceState({}, '', url.toString());
+          }
+        } catch {
+          // Ignore history replace errors
+        }
+
+        // Detect game completion and trigger celebratory victory modal
+        if (state.status === 'FINISHED' && !victoryAnnouncedRef.current) {
+          victoryAnnouncedRef.current = true;
+          setShowVictoryModal(true);
+          soundFX.playGoalFanfare();
+        } else if (state.status !== 'FINISHED') {
+          victoryAnnouncedRef.current = false;
+        }
+
+        // Trigger sound effects for non-movement events (movement handled by step animation)
+        const latestEvent = state.history[0];
+        if (latestEvent && latestEvent.id !== prevHistoryIdRef.current) {
+          prevHistoryIdRef.current = latestEvent.id;
+          if (latestEvent.type === 'capture') {
+            soundFX.playCapture();
+          } else if (latestEvent.type === 'goal' || latestEvent.type === 'win') {
+            soundFX.playGoalFanfare();
+          } else if (latestEvent.type === 'penalty') {
+            soundFX.playPenalty();
+          }
+        }
+      }
+    );
+
+    socket.on('chat_message', (msg: ChatMessage) => {
+      setChatMessages((prev) => [...prev, msg]);
+      if (!showChatDrawerRef.current && msg.senderId !== playerId) {
+        setUnreadChatCount((c) => c + 1);
+        soundFX.playReactionPop();
+      }
+    });
+
+    // Synchronized 3D Dice Roll Animation Across All Connected Devices
+    socket.on('dice_rolled_animated', ({ rolled }: { rolled?: number } = {}) => {
+      // Clear any prior stuck pawn hopping animation on dice roll
+      animationTimeoutsRef.current.forEach((t) => clearTimeout(t));
+      animationTimeoutsRef.current = [];
+      setAnimatingPawns([]);
+      soundFX.playDiceRoll();
+
+      if (rolled && rolled >= 1 && rolled <= 6) {
+        lastActiveRollRef.current = rolled;
+        triggerOnBoardDice(rolled);
+      } else {
+        setIsRollingAnim(true);
+        setTimeout(() => {
+          setIsRollingAnim(false);
+        }, 750);
+      }
+    });
+
+    // Step-by-Step Pawn Movement Animation Synchronized Across All Players
+    socket.on(
+      'pawn_move_animated',
+      ({
+        color,
+        pawnIndex,
+        pawnName,
+        from,
+        to,
+        path,
+        releasedPawnIndices,
+        captured,
+        goalReached,
+      }: {
+        color: PlayerColor;
+        pawnIndex: number;
+        pawnName?: string;
+        from: number;
+        to: number;
+        path: number[];
+        releasedPawnIndices?: number[];
+        captured?: boolean;
+        goalReached?: boolean;
+      }) => {
+        // Prevent overlapping animations: clear any ongoing animation timeouts & remove on-board dice immediately
+        animationTimeoutsRef.current.forEach((t) => clearTimeout(t));
+        animationTimeoutsRef.current = [];
+        clearOnBoardDice();
+        soundFX.stopTimerSounds();
+
+        const cells = path && path.length > 0 ? path : [to];
+        const isMultiRelease = Array.isArray(releasedPawnIndices) && releasedPawnIndices.length > 1;
+        const pawnsToAnimate = isMultiRelease ? releasedPawnIndices : [pawnIndex];
+
+        // 120ms per cell hop produces a smooth, tactile, realistic Moroccan Parchisi pacing
+        const stepDelay = 120;
+
+        cells.forEach((cell, sIdx) => {
+          const timeout = setTimeout(() => {
+            setAnimatingPawns(
+              pawnsToAnimate.map((pIdx) => ({
+                color,
+                pawnIndex: pIdx,
+                currentCell: cell,
+                stepIndex: sIdx,
+                totalSteps: cells.length,
+              }))
+            );
+            soundFX.playMoveStep(sIdx);
+
+            // On reaching destination cell
+            if (sIdx === cells.length - 1) {
+              const isRaned = isPawnNamedRaned(roomState, color, pawnIndex, pawnName);
+              if (goalReached && isRaned) {
+                // Visual goal-entry animation for pawn named "Raned" into the central net (الشبكة at cx: 500, cy: 500)
+                const ranedGoalTimeout = setTimeout(() => {
+                  setAnimatingPawns([
+                    {
+                      color,
+                      pawnIndex,
+                      currentCell: 108,
+                      stepIndex: cells.length,
+                      totalSteps: cells.length + 1,
+                      isRanedGoal: true,
+                      pawnName: 'Raned',
+                    },
+                  ]);
+                  soundFX.playGoalFanfare();
+
+                  // After short satisfying celebration animation, complete Raned's goal status exactly as game does
+                  const finishTimeout = setTimeout(() => {
+                    setAnimatingPawns([]);
+                  }, 550);
+                  animationTimeoutsRef.current.push(finishTimeout);
+                }, 120);
+                animationTimeoutsRef.current.push(ranedGoalTimeout);
+              } else {
+                const finishTimeout = setTimeout(() => {
+                  setAnimatingPawns([]);
+                  if (captured) {
+                    soundFX.playCapture();
+                  } else if (goalReached) {
+                    soundFX.playGoalFanfare();
+                  }
+                }, 160);
+                animationTimeoutsRef.current.push(finishTimeout);
+              }
+            }
+          }, sIdx * stepDelay);
+
+          animationTimeoutsRef.current.push(timeout);
+        });
+      }
+    );
+
+    socket.on('room_error', ({ errorDarija, errorMSA }: { errorDarija: string; errorMSA: string }) => {
+      setErrorToast(langRef.current === 'darija' ? errorDarija : errorMSA);
+      setTimeout(() => setErrorToast(null), 5000);
+    });
+
+    socket.on('player_reaction', (reaction: EmojiReactionEvent) => {
+      setActiveReactions((prev) => {
+        if (prev.some((r) => r.id === reaction.id)) return prev;
+        soundFX.playReactionPop();
+        return [...prev, reaction];
+      });
+      setTimeout(() => {
+        setActiveReactions((prev) => prev.filter((r) => r.id !== reaction.id));
+      }, 2800);
+    });
+
+    socket.on('player_balance_updated', (data: { coins?: number; gems?: number; level?: number; xp?: number }) => {
+      if (typeof data.coins === 'number') {
+        setPlayerCoins(data.coins);
+        safeSetLocal('moroccan_parchisi_coins', String(data.coins));
+      }
+      if (typeof data.gems === 'number') {
+        setPlayerGems(data.gems);
+        safeSetLocal('moroccan_parchisi_gems', String(data.gems));
+      }
+      if (typeof data.level === 'number') {
+        setPlayerLevel(data.level);
+        safeSetLocal('moroccan_parchisi_level', String(data.level));
+      }
+      if (typeof data.xp === 'number') {
+        setPlayerXp(data.xp);
+        safeSetLocal('moroccan_parchisi_xp', String(data.xp));
+      }
+    });
+
+    socket.on('table_entered', () => {
+      setCurrentView('game');
+      soundFX.playDiceRoll();
+    });
+
+    socket.on('table_entry_error', (data: { messageDarija?: string; messageMSA?: string }) => {
+      const msg = langRef.current === 'darija' ? (data?.messageDarija || 'تعذر الدخول إلى الطاولة') : (data?.messageMSA || 'تعذر الانضمام إلى الطاولة');
+      setErrorToast(msg);
+      setTimeout(() => setErrorToast(null), 5000);
+    });
+
+    socket.on('match_time_expired', (data: { isDraw?: boolean; winnerName?: string | null }) => {
+      const msg = data?.isDraw
+        ? '⏰ انتهى وقت المباراة المحدد! النتيجة: تعادل عادل بين اللاعبين.'
+        : `⏰ انتهى وقت المباراة المحدد! الفائز حسب النقاط والتقدم: ${data?.winnerName || 'بطل الجولة'}`;
+      setErrorToast(msg);
+      setTimeout(() => setErrorToast(null), 6000);
+    });
+
+    return () => {
+      animationTimeoutsRef.current.forEach((t) => clearTimeout(t));
+      socket.disconnect();
+    };
+  }, [playerId]);
+
+  // Initial Authoritative Balance Fetch on Mount
+  useEffect(() => {
+    fetch(`/api/user/balance?playerId=${encodeURIComponent(playerId)}`)
+      .then((r) => r.json())
+      .then((data) => {
+        if (data.success) {
+          if (typeof data.coins === 'number') {
+            setPlayerCoins(data.coins);
+            safeSetLocal('moroccan_parchisi_coins', String(data.coins));
+          }
+          if (typeof data.gems === 'number') {
+            setPlayerGems(data.gems);
+            safeSetLocal('moroccan_parchisi_gems', String(data.gems));
+          }
+          if (typeof data.level === 'number') {
+            setPlayerLevel(data.level);
+            safeSetLocal('moroccan_parchisi_level', String(data.level));
+          }
+          if (typeof data.xp === 'number') {
+            setPlayerXp(data.xp);
+            safeSetLocal('moroccan_parchisi_xp', String(data.xp));
+          }
+        }
+      })
+      .catch(() => {});
+  }, [playerId]);
+
+  // Facebook OAuth Popup Listener
+  useEffect(() => {
+    const handleAuthMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'OAUTH_AUTH_SUCCESS' && event.data?.provider === 'facebook') {
+        const user = event.data.user;
+        if (user) {
+          setIsFacebookConnected(true);
+          setFacebookProfile(user);
+          safeSetLocal('moroccan_parchisi_fb_auth', 'true');
+          safeSetLocal('moroccan_parchisi_fb_profile', JSON.stringify(user));
+          if (user.name) {
+            setPlayerName(user.name);
+            safeSetLocal('moroccan_parchisi_name', user.name);
+          }
+          if (user.avatar) {
+            setPlayerAvatar(user.avatar);
+            safeSetLocal('moroccan_parchisi_avatar', user.avatar);
+          }
+          soundFX.playGoalFanfare();
+          setErrorToast(
+            lang === 'darija'
+              ? `🇲🇦 مرحباً بك ${user.name}! تم ربط حساب فيسبوك بنجاح.`
+              : `🇲🇦 أهلاً بك ${user.name}! تم تسجيل الدخول عبر فيسبوك بنجاح.`
+          );
+          setTimeout(() => setErrorToast(null), 5000);
+
+          if (socketRef.current?.connected) {
+            socketRef.current.emit('player_presence', {
+              playerId,
+              name: user.name || playerName,
+              avatar: user.avatar || playerAvatar,
+              facebookId: user.facebookId || user.id,
+              isFacebookAuth: true,
+              currentRoomCode: roomState?.roomCode,
+              inGame: roomState?.status === 'PLAYING',
+            });
+            if (roomState?.roomCode) {
+              socketRef.current.emit('update_profile', {
+                playerId,
+                name: user.name || playerName,
+                avatar: user.avatar || playerAvatar,
+                roomCode: roomState.roomCode,
+              });
+            }
+          }
+        }
+      } else if (event.data?.type === 'OAUTH_AUTH_ERROR') {
+        setErrorToast(
+          lang === 'darija'
+            ? `فشل تسجيل الدخول بـ فيسبوك: ${event.data.error || 'خطأ غير معروف'}`
+            : `فشل تسجيل الدخول عبر فيسبوك: ${event.data.error || 'خطأ غير معروف'}`
+        );
+        setTimeout(() => setErrorToast(null), 5000);
+      }
+    };
+
+    window.addEventListener('message', handleAuthMessage);
+    return () => window.removeEventListener('message', handleAuthMessage);
+  }, [lang, playerId, playerName, playerAvatar, roomState?.roomCode, roomState?.status]);
+
+  const handleLoginFacebook = async () => {
+    try {
+      const configResp = await fetch('/api/auth/facebook/config');
+      const configData = await configResp.json();
+
+      if (!configData.configured) {
+        setShowFriendsModal(true);
+        setErrorToast(
+          lang === 'darija'
+            ? 'قم بإعداد FACEBOOK_APP_ID في المتغيرات البيئية أو استخدم وضع التجربة السريع داخل نافذة الأصدقاء!'
+            : 'يرجى ضبط FACEBOOK_APP_ID في المتغيرات أو استخدام وضع التجربة داخل نافذة الأصدقاء!'
+        );
+        setTimeout(() => setErrorToast(null), 5000);
+        return;
+      }
+
+      // Explicitly send current origin so server uses the HTTPS PRE callback URL
+      const origin = window.location.origin;
+      const urlResp = await fetch(`/api/auth/facebook/url?origin=${encodeURIComponent(origin)}`);
+      const urlData = await urlResp.json();
+      if (!urlData.url) {
+        throw new Error('No OAuth URL returned');
+      }
+
+      // Centered popup window: preserves the game session in the parent frame while Facebook authentication completes
+      const width = 600;
+      const height = 700;
+      const left = window.screenX + (window.outerWidth - width) / 2;
+      const top = window.screenY + (window.outerHeight - height) / 2;
+      const popup = window.open(
+        urlData.url,
+        'facebook_oauth_popup',
+        `width=${width},height=${height},left=${left},top=${top},status=0,menubar=0,toolbar=0`
+      );
+
+      // If popup blocker intervened or popup failed to open, fallback directly to top-level navigation
+      if (!popup || popup.closed || typeof popup.closed === 'undefined') {
+        window.location.href = urlData.url;
+      }
+    } catch (err: any) {
+      console.warn('Facebook OAuth initiation error:', err);
+      setErrorToast(
+        lang === 'darija'
+          ? `تعذر بدء تسجيل الدخول بـ فيسبوك: ${err?.message || 'خطأ في الاتصال'}`
+          : `تعذر بدء تسجيل الدخول عبر فيسبوك: ${err?.message || 'خطأ في الاتصال'}`
+      );
+      setTimeout(() => setErrorToast(null), 5000);
+    }
+  };
+
+  const handleLogoutFacebook = () => {
+    fetch('/api/auth/logout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ playerId }),
+    }).catch(() => {});
+    setIsFacebookConnected(false);
+    setFacebookProfile(null);
+    safeSetLocal('moroccan_parchisi_fb_auth', 'false');
+    try {
+      localStorage.removeItem('moroccan_parchisi_fb_profile');
+    } catch {}
+    if (socketRef.current?.connected) {
+      socketRef.current.emit('player_presence', {
+        playerId,
+        name: playerName,
+        avatar: playerAvatar,
+        isFacebookAuth: false,
+        currentRoomCode: roomState?.roomCode,
+        inGame: roomState?.status === 'PLAYING',
+      });
+    }
+    setErrorToast(
+      lang === 'darija' ? 'تم تسجيل الخروج من فيسبوك' : 'تم تسجيل الخروج من فيسبوك'
+    );
+    setTimeout(() => setErrorToast(null), 3000);
+  };
+
+  const handleUpdateSoundCategory = (key: keyof SoundCategoriesConfig, value: boolean) => {
+    soundFX.setCategoryEnabled(key, value);
+    setSoundConfig({ ...soundFX.config });
+  };
+
+  const handleToggleSoundMaster = () => {
+    handleUpdateSoundCategory('master', !soundConfig.master);
+  };
+
+  const handleResetDefaultSound = () => {
+    soundFX.config = { ...DEFAULT_SOUND_CONFIG };
+    soundFX.saveToStorage();
+    setSoundConfig({ ...soundFX.config });
+  };
+
+  const getPublicBaseUrl = (): string => {
+    return getDeployedPublicBaseUrl();
+  };
+
+  const getShareableInviteLink = (code: string): string => {
+    return buildShareableGameUrl(code);
+  };
+
+  const activeShareRoomCode =
+    roomState?.roomCode || pendingRoomCode || invitedCodeFromUrl || null;
+
+  const handleShareGame = () => {
+    void triggerNativeOrModalShare({
+      roomCode: activeShareRoomCode,
+      onOpenFallbackModal: () => setShowShareGameModal(true),
+      onCopiedToast: (msg) => {
+        setErrorToast(msg);
+        setTimeout(() => setErrorToast(null), 4000);
+      },
+    });
+  };
+
+  const handleOpenTableLobby = (mode: 2 | 3 | 4, gameModeType?: GameModeType) => {
+    setLobbyMode(mode);
+    if (gameModeType) {
+      setLobbyGameModeType(gameModeType);
+    } else {
+      setLobbyGameModeType(mode === 2 ? '1v1_classic' : mode === 3 ? '3p_guard' : '4p_ffa');
+    }
+    setCurrentView('lobby');
+    soundFX.playDiceRoll();
+  };
+
+  const handleSelectHomeMode = (
+    mode: 2 | 3 | 4,
+    variant: 'classic' | 'quick' | 'strategy' | 'tournament'
+  ) => {
+    if (roomState && roomState.status === 'PLAYING') {
+      setCurrentView('game');
+      return;
+    }
+    const modeType: GameModeType =
+      mode === 2 ? '1v1_classic' : mode === 3 ? '3p_guard' : variant === 'strategy' ? '2v2_team' : '4p_ffa';
+    setLobbyMode(mode);
+    setLobbyGameModeType(modeType);
+    setCurrentView('lobby');
+    soundFX.playDiceRoll();
+  };
+
+  const handleEnterPaidTable = async ({
+    mode,
+    gameModeType,
+    tableTierId,
+    gameVariant,
+    turnDurationSeconds,
+  }: {
+    mode: 2 | 3 | 4;
+    gameModeType?: GameModeType;
+    tableTierId: TableTierId;
+    gameVariant: GameVariant;
+    turnDurationSeconds?: 15 | 30;
+  }): Promise<{ success: boolean; message?: string }> => {
+    try {
+      const txId = `tx-${playerId}-${tableTierId}-${Date.now()}`;
+      const cleanName = playerName.trim() || (lang === 'darija' ? 'سفيان الزيرو' : 'سفيان الزيرو');
+
+      const resp = await fetch('/api/table/enter', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          playerId,
+          playerName: cleanName,
+          avatar: playerAvatar,
+          mode,
+          gameModeType,
+          tableTierId,
+          gameVariant,
+          transactionId: txId,
+          turnDurationSeconds,
+        }),
+      });
+
+      const data = await resp.json();
+
+      if (!resp.ok || !data.success) {
+        return {
+          success: false,
+          message:
+            lang === 'darija'
+              ? data.messageDarija || 'ما كافينكش الجواهر للدخول إلى هذه الطاولة!'
+              : data.messageMSA || 'رصيد الجواهر غير كافٍ للدخول إلى هذه الطاولة!',
+        };
+      }
+
+      // Update authoritative balance
+      if (data.balance) {
+        if (typeof data.balance.coins === 'number') {
+          setPlayerCoins(data.balance.coins);
+          safeSetLocal('moroccan_parchisi_coins', String(data.balance.coins));
+        }
+        if (typeof data.balance.gems === 'number') {
+          setPlayerGems(data.balance.gems);
+          safeSetLocal('moroccan_parchisi_gems', String(data.balance.gems));
+        }
+      }
+
+      // Join room via socket
+      if (data.roomCode) {
+        setPendingRoomCode(data.roomCode);
+        setSelectedMode(mode);
+        socketRef.current?.emit('join_room', {
+          roomCode: data.roomCode,
+          playerId,
+          playerName: cleanName,
+          avatar: playerAvatar,
+        });
+      }
+
+      if (tableTierId) {
+        setSelectedTableTier(tableTierId);
+      }
+      if (gameModeType) {
+        setLobbyGameModeType(gameModeType);
+      }
+      soundFX.playDiceRoll();
+      setCurrentView('room_lobby');
+      return { success: true };
+    } catch (err: any) {
+      return {
+        success: false,
+        message:
+          lang === 'darija'
+            ? 'خطأ في الاتصال بالخادم. يرجى المحاولة ثانية.'
+            : 'تعذر الاتصال بالخادم. يرجى إعادة المحاولة.',
+      };
+    }
+  };
+
+  const handleClaimTestGems = async () => {
+    try {
+      const resp = await fetch('/api/user/claim-test-gems', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ playerId, amount: 20000 }),
+      });
+      const data = await resp.json();
+      if (data.success && data.balance) {
+        setPlayerGems(data.balance.gems);
+        safeSetLocal('moroccan_parchisi_gems', String(data.balance.gems));
+        soundFX.playGoalFanfare();
+        setErrorToast(
+          lang === 'darija'
+            ? `🎁 تم شحن 20,000 جوهرة تجريبية بنجاح! رصيدك: ${data.balance.gems.toLocaleString()} 💎`
+            : `🎁 تم شحن 20,000 جوهرة تجريبية بنجاح! رصيدك: ${data.balance.gems.toLocaleString()} 💎`
+        );
+        setTimeout(() => setErrorToast(null), 5000);
+      }
+    } catch {}
+  };
+
+  const normalizeRoomCode = (rawInput: string): string => {
+    const trimmed = (rawInput || '').trim();
+    const urlMatch = trimmed.match(/[?&](?:room|code)=([A-Za-z0-9]+)/i);
+    if (urlMatch && urlMatch[1]) {
+      return urlMatch[1].trim().toUpperCase().slice(0, 8);
+    }
+    return trimmed.replace(/\s+/g, '').toUpperCase().slice(0, 8);
+  };
+
+  const handleJoinRoomByCode = async (
+    rawInput: string
+  ): Promise<{
+    ok: boolean;
+    statusType: 'invalid' | 'full' | 'error' | 'success';
+    message: string;
+  }> => {
+    setManualRotationOffset(0);
+    const code = normalizeRoomCode(rawInput);
+    if (!code) {
+      const emptyMsg = 'يرجى إدخال كود الغرفة أولاً (مثال: A7F3K).';
+      setErrorToast(emptyMsg);
+      setTimeout(() => setErrorToast(null), 4000);
+      return { ok: false, statusType: 'invalid', message: emptyMsg };
+    }
+
+    const cleanName = playerName.trim() || 'لاعب ضيف';
+    setPlayerName(cleanName);
+    safeSetLocal('moroccan_parchisi_name', cleanName);
+
+    // 1. Validate room code via REST API before emitting Socket.IO join
+    let roomInfo: any = null;
+    try {
+      const resp = await fetch(
+        `/api/room/${encodeURIComponent(code)}?playerId=${encodeURIComponent(playerId)}`
+      );
+      roomInfo = await resp.json().catch(() => null);
+
+      if (resp.status === 404 || !roomInfo || roomInfo.exists === false) {
+        const invalidMsg =
+          roomInfo?.errorMSA ||
+          roomInfo?.errorDarija ||
+          'كود الغرفة غير صحيح أو الغرفة غير موجودة! تأكد من الكود وحاول مرة أخرى.';
+        setErrorToast(invalidMsg);
+        setTimeout(() => setErrorToast(null), 4500);
+        return { ok: false, statusType: 'invalid', message: invalidMsg };
+      }
+
+      if (roomInfo.isFull) {
+        const fullMsg = `هذه الغرفة ممتلئة بالكامل (${roomInfo.playerCount || roomInfo.maxPlayers}/${
+          roomInfo.maxPlayers || 4
+        })! لا توجد مقاعد شاغرة.`;
+        setErrorToast(fullMsg);
+        setTimeout(() => setErrorToast(null), 4500);
+        return { ok: false, statusType: 'full', message: fullMsg };
+      }
+    } catch {
+      const netMsg = 'تعذر الاتصال بالخادم للتحقق من الغرفة. يرجى التحقق من الإنترنت والمحاولة مرة أخرى.';
+      setErrorToast(netMsg);
+      setTimeout(() => setErrorToast(null), 4500);
+      return { ok: false, statusType: 'error', message: netMsg };
+    }
+
+    // 2. Ensure Socket.IO connection is active
+    const socket = socketRef.current;
+    if (!socket) {
+      const sockErr = 'تعذر الاتصال بالخادم المباشر (Socket.IO). يرجى تحديث الصفحة والمحاولة مرة أخرى.';
+      setErrorToast(sockErr);
+      setTimeout(() => setErrorToast(null), 4500);
+      return { ok: false, statusType: 'error', message: sockErr };
+    }
+
+    if (!socket.connected) {
+      socket.connect();
+      const connectedInTime = await new Promise<boolean>((resolve) => {
+        const timer = setTimeout(() => {
+          socket.off('connect', onConn);
+          resolve(socket.connected);
+        }, 2500);
+        const onConn = () => {
+          clearTimeout(timer);
+          resolve(true);
+        };
+        socket.once('connect', onConn);
+      });
+      if (!connectedInTime) {
+        const connErr = 'تعذر الاتصال بالخادم المباشر. يرجى التحقق من اتصال الإنترنت والمحاولة مرة أخرى.';
+        setErrorToast(connErr);
+        setTimeout(() => setErrorToast(null), 4500);
+        return { ok: false, statusType: 'error', message: connErr };
+      }
+    }
+
+    // 3. Emit join_room and wait for authoritative room_state or room_error
+    setPendingRoomCode(code);
+    if (roomInfo?.mode) {
+      setSelectedMode(roomInfo.mode);
+      setLobbyMode(roomInfo.mode);
+    }
+    if (roomInfo?.gameModeType) {
+      setLobbyGameModeType(roomInfo.gameModeType);
+    }
+    if (roomInfo?.tableTier) {
+      setSelectedTableTier(roomInfo.tableTier as TableTierId);
+    }
+
+    return await new Promise<{
+      ok: boolean;
+      statusType: 'invalid' | 'full' | 'error' | 'success';
+      message: string;
+    }>((resolve) => {
+      let settled = false;
+      const cleanup = () => {
+        socket.off('room_state', onRoomState);
+        socket.off('room_joined_ack', onRoomAck);
+        socket.off('room_error', onRoomError);
+      };
+
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        const timeoutMsg = 'انتهت مهلة الاتصال بالغرفة. يرجى المحاولة مرة أخرى.';
+        setErrorToast(timeoutMsg);
+        setTimeout(() => setErrorToast(null), 4500);
+        resolve({ ok: false, statusType: 'error', message: timeoutMsg });
+      }, 5000);
+
+      const onRoomState = ({ state }: { state: GameRoomState }) => {
+        if (settled || state?.roomCode !== code) return;
+        settled = true;
+        clearTimeout(timer);
+        cleanup();
+        soundFX.playGoalFanfare();
+        setShowJoinCodeModal(false);
+        setCurrentView(state.status === 'PLAYING' ? 'game' : 'room_lobby');
+        const okMsg = `✅ تم الانضمام إلى الغرفة ${code} بنجاح!`;
+        setErrorToast(okMsg);
+        setTimeout(() => setErrorToast(null), 4000);
+        resolve({ ok: true, statusType: 'success', message: okMsg });
+      };
+
+      const onRoomAck = (ack: { ok: boolean; roomCode: string; status: string }) => {
+        if (settled || ack?.roomCode !== code || !ack?.ok) return;
+        // Wait briefly for room_state (which is emitted immediately after ack), or resolve
+        setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          cleanup();
+          soundFX.playGoalFanfare();
+          setShowJoinCodeModal(false);
+          setCurrentView(ack.status === 'PLAYING' ? 'game' : 'room_lobby');
+          const okMsg = `✅ تم الانضمام إلى الغرفة ${code} بنجاح!`;
+          setErrorToast(okMsg);
+          setTimeout(() => setErrorToast(null), 4000);
+          resolve({ ok: true, statusType: 'success', message: okMsg });
+        }, 120);
+      };
+
+      const onRoomError = ({ errorDarija, errorMSA }: { errorDarija: string; errorMSA: string }) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        cleanup();
+        const errText = errorMSA || errorDarija || 'تعذر الانضمام إلى الغرفة.';
+        const isFullError = errText.includes('ممتلئة') || errText.includes('عامرة');
+        setErrorToast(errText);
+        setTimeout(() => setErrorToast(null), 4500);
+        resolve({
+          ok: false,
+          statusType: isFullError ? 'full' : 'invalid',
+          message: errText,
+        });
+      };
+
+      socket.on('room_state', onRoomState);
+      socket.on('room_joined_ack', onRoomAck);
+      socket.on('room_error', onRoomError);
+
+      socket.emit('join_room', {
+        roomCode: code,
+        playerId,
+        playerName: cleanName,
+        avatar: playerAvatar,
+      });
+    });
+  };
+
+  const handleCreateTable = (e: React.FormEvent) => {
+    e.preventDefault();
+    // Never create a new room accidentally if the player opened an invitation link for an existing room
+    if (invitedCodeFromUrl && (!roomState || roomState.roomCode !== invitedCodeFromUrl)) {
+      void handleJoinRoomByCode(invitedCodeFromUrl);
+      return;
+    }
+    setManualRotationOffset(0);
+    const cleanName = playerName.trim() || (lang === 'darija' ? 'مول الطابلة' : 'مضيف الطاولة');
+    setPlayerName(cleanName);
+    safeSetLocal('moroccan_parchisi_name', cleanName);
+    socketRef.current?.emit('create_room', {
+      playerId,
+      playerName: cleanName,
+      avatar: playerAvatar,
+      mode: selectedMode,
+    });
+    setCurrentView('room_lobby');
+  };
+
+  const handleJoinTable = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await handleJoinRoomByCode(joinCodeInput);
+  };
+
+  const handleDirectJoinCode = (code: string) => {
+    void handleJoinRoomByCode(code);
+  };
+
+  const handleCopyRoomCodeOnly = () => {
+    if (!roomState) return;
+    navigator.clipboard.writeText(roomState.roomCode).catch(() => {});
+    setCopiedCode(true);
+    setTimeout(() => setCopiedCode(false), 2500);
+  };
+
+  const handleCopyInviteLink = () => {
+    if (!roomState) return;
+    const shareUrl = getShareableInviteLink(roomState.roomCode);
+    navigator.clipboard.writeText(shareUrl).catch(() => {});
+    setCopiedLink(true);
+    setTimeout(() => setCopiedLink(false), 2500);
+  };
+
+  const handleStartGame = (fillWithBots: boolean) => {
+    if (!roomState) return;
+    socketRef.current?.emit('start_game', {
+      roomCode: roomState.roomCode,
+      playerId,
+      fillWithBots,
+    });
+  };
+
+  const handleRollDice = (forcedValue?: number) => {
+    if (!roomState || isRollingAnim || roomState.diceRoll !== null || roomState.status !== 'PLAYING') return;
+    setIsRollingAnim(true);
+    soundFX.playDiceRoll();
+    setTimeout(() => setIsRollingAnim(false), 750);
+    socketRef.current?.emit('roll_dice', {
+      roomCode: roomState.roomCode,
+      playerId,
+      forcedValue,
+    });
+  };
+
+  const handleSelectPawnMove = (color: PlayerColor, pawnIndex: number, targetPos?: number) => {
+    if (!roomState || roomState.status !== 'PLAYING') return;
+    // Clear any lingering animation state so pawn clicks are never blocked
+    if (animatingPawns.length > 0) {
+      animationTimeoutsRef.current.forEach((t) => clearTimeout(t));
+      animationTimeoutsRef.current = [];
+      setAnimatingPawns([]);
+    }
+    clearOnBoardDice();
+    soundFX.stopTimerSounds();
+    socketRef.current?.emit('move_pawn', {
+      roomCode: roomState.roomCode,
+      playerId,
+      color,
+      pawnIndex,
+      targetPos,
+    });
+  };
+
+  const [localPreferredColor, setLocalPreferredColor] = useState<PlayerColor>('red');
+
+  const handlePickColor = (color: PlayerColor) => {
+    setLocalPreferredColor(color);
+    if (!roomState) return;
+    socketRef.current?.emit('pick_color', {
+      roomCode: roomState.roomCode,
+      playerId,
+      color,
+    });
+  };
+
+  const handleUpdateRules = (mode: 2 | 3 | 4, partialRules: Partial<MoroccanRulesConfig>) => {
+    if (partialRules.boardTheme) {
+      setThemeMode(partialRules.boardTheme);
+      safeSetLocal('moroccan_parchisi_theme', partialRules.boardTheme);
+    }
+    if (!roomState) return;
+    socketRef.current?.emit('update_rules', {
+      roomCode: roomState.roomCode,
+      playerId,
+      mode,
+      rules: partialRules,
+    });
+  };
+
+  const handleTriggerScenario = (
+    scenario:
+      | 'exit_on_5'
+      | 'mandatory_capture_20'
+      | 'three_sixes_penalty'
+      | 'all_four_out_12'
+      | 'block_barrier'
+      | 'finish_bonus_10'
+      | 'start_square_team_capture'
+  ) => {
+    if (!roomState) return;
+    socketRef.current?.emit('apply_test_scenario', {
+      roomCode: roomState.roomCode,
+      playerId,
+      scenario,
+    });
+  };
+
+  const handleRestartGame = () => {
+    if (!roomState) return;
+    setManualRotationOffset(0);
+    socketRef.current?.emit('restart_game', {
+      roomCode: roomState.roomCode,
+      playerId,
+    });
+  };
+
+  const handleLeaveRoom = () => {
+    if (!roomState) {
+      setCurrentView('home');
+      return;
+    }
+    setManualRotationOffset(0);
+    socketRef.current?.emit('leave_room', {
+      roomCode: roomState.roomCode,
+      playerId,
+    });
+    safeRemoveSession('moroccan_parchisi_room');
+    safeRemoveLocal('moroccan_parchisi_room');
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('room');
+      url.searchParams.delete('code');
+      window.history.replaceState({}, '', url.toString());
+    } catch {
+      // Ignore history replace errors
+    }
+    setInvitedCodeFromUrl(null);
+    setInvitedRoomInfo(null);
+    setRoomState(null);
+    setLegalMoves([]);
+    setCurrentView('home');
+  };
+
+  const myPlayerSlot = roomState?.players.find((p) => p.playerId === playerId);
+  const myColors: PlayerColor[] = myPlayerSlot?.assignedColors || [localPreferredColor];
+  const myPrimaryColor: PlayerColor | undefined = myColors[0];
+  const assignedPerspectiveRotation = myPrimaryColor ? BOARD_ROTATION_BY_COLOR[myPrimaryColor] : 0;
+  const currentBoardRotation = (assignedPerspectiveRotation + manualRotationOffset) % 360;
+  const activeColor: PlayerColor = roomState
+    ? PLAYER_ORDER[roomState.currentTurnIndex]
+    : 'yellow';
+  const isMyTurn = Boolean(roomState && myColors.includes(activeColor));
+  const isHost = Boolean(myPlayerSlot?.isHost);
+  const disconnectedPlayers = roomState?.players.filter((p) => !p.connected && !p.isBot) || [];
+  const takenColors = new Set(roomState?.players.flatMap((p) => p.assignedColors));
+  const availableColorsForPick = PLAYER_ORDER.filter(
+    (c) => !takenColors.has(c) || myColors.includes(c)
+  );
+
+  // Persistent Direct WebRTC Voice Chat Controller across Room Lobby, Waiting Room, and Game Board
+  const voiceController = useRoomVoiceChat({
+    socket: socketRef.current,
+    roomCode: roomState?.roomCode || null,
+    playerId,
+    playerName: myPlayerSlot?.name || playerName || 'لاعب',
+    players: roomState?.players || [],
+  });
+
+  useEffect(() => {
+    showChatDrawerRef.current = showChatDrawer;
+    if (showChatDrawer) {
+      setUnreadChatCount(0);
+    }
+  }, [showChatDrawer]);
+
+  const handleSendChatMessage = (text: string) => {
+    if (!roomState || !text.trim()) return;
+    socketRef.current?.emit('send_chat', {
+      roomCode: roomState.roomCode,
+      playerId,
+      text: text.trim(),
+    });
+  };
+
+  const handleSaveProfile = (data: { name: string; avatar: string }) => {
+    setPlayerName(data.name);
+    setPlayerAvatar(data.avatar);
+    safeSetLocal('moroccan_parchisi_name', data.name);
+    safeSetLocal('moroccan_parchisi_avatar', data.avatar);
+    if (roomState) {
+      socketRef.current?.emit('update_profile', {
+        playerId,
+        name: data.name,
+        avatar: data.avatar,
+        roomCode: roomState.roomCode,
+      });
+    }
+  };
+
+  const handleSendReaction = (emoji: string) => {
+    const reactionId = `rx-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
+    const effectiveAvatar = myPlayerSlot?.avatar || playerAvatar || '👑';
+    const effectiveColors = myColors.length > 0 ? myColors : [myPrimaryColor || 'red'];
+    const optimisticReaction: EmojiReactionEvent = {
+      id: reactionId,
+      roomCode: roomState?.roomCode || 'local',
+      playerId,
+      playerName: myPlayerSlot?.name || playerName || 'لاعب',
+      playerAvatar: effectiveAvatar,
+      colors: effectiveColors,
+      emoji,
+      timestamp: Date.now(),
+    };
+
+    soundFX.playReactionPop();
+    setActiveReactions((prev) => [...prev, optimisticReaction]);
+    setTimeout(() => {
+      setActiveReactions((prev) => prev.filter((r) => r.id !== reactionId));
+    }, 2800);
+
+    if (roomState?.roomCode) {
+      socketRef.current?.emit('send_reaction', {
+        id: reactionId,
+        roomCode: roomState.roomCode,
+        playerId,
+        emoji,
+      });
+    }
+  };
+
+  const getPrimaryButtonLabel = () => {
+    if (!roomState) return lang === 'darija' ? 'بدء لعبة جديدة' : 'بدء لعبة جديدة';
+    if (roomState.status === 'WAITING') {
+      return lang === 'darija' ? 'بدء لعبة جديدة' : 'بدء لعبة جديدة';
+    }
+    if (roomState.status === 'FINISHED') {
+      return lang === 'darija' ? 'إعادة المباراة (Rematch)' : 'إعادة المباراة';
+    }
+    if (isMyTurn) {
+      if (roomState.diceRoll === null && roomState.pendingBonus === 0 && !isRollingAnim) {
+        return lang === 'darija' ? 'ارمي النرد (30ث)' : 'ارمي النرد (30ث)';
+      }
+      if (legalMoves.length > 0) {
+        return lang === 'darija' ? 'تحرك بالبيدق المتاح' : 'تحرك بالبيدق المتاح';
+      }
+    }
+    return lang === 'darija' ? 'المباراة جارية...' : 'المباراة جارية...';
+  };
+
+  const handlePrimaryAction = (e: React.FormEvent) => {
+    if (!roomState) {
+      handleCreateTable(e);
+      return;
+    }
+    if (roomState.status === 'WAITING') {
+      handleStartGame(true);
+      return;
+    }
+    if (roomState.status === 'FINISHED') {
+      handleRestartGame();
+      return;
+    }
+    if (isMyTurn) {
+      if (roomState.diceRoll === null && roomState.pendingBonus === 0) {
+        handleRollDice();
+      } else if (legalMoves.length > 0) {
+        const m = legalMoves[0];
+        handleSelectPawnMove(m.color, m.pawnIndex, m.to);
+      }
+    }
+  };
+
+  return (
+    <div
+      className={`min-h-screen w-full overflow-x-hidden ${
+        currentView === 'game'
+          ? 'bg-[#120220] bg-gradient-to-b from-[#260a3f] via-[#16052b] to-[#0d0118]'
+          : 'bg-[#0D0805]'
+      } text-slate-100 flex flex-col relative selection:bg-amber-500 selection:text-slate-950 bg-cover bg-center bg-no-repeat bg-fixed`}
+      style={{
+        backgroundImage:
+          currentView === 'game'
+            ? 'radial-gradient(ellipse at center, rgba(38,10,63,0.92) 0%, rgba(13,1,24,0.98) 100%), url("/assets/aistudio/870733450_1629121265346285_3734640220246527656_n_a56188da.webp")'
+            : 'radial-gradient(ellipse at center, rgba(13,8,5,0.85) 0%, rgba(13,8,5,0.97) 100%), url("/assets/aistudio/857939468_2031558694177631_4684240194088144716_n_15c2e58f.webp")',
+        paddingTop: 'env(safe-area-inset-top, 0px)',
+        paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+        paddingLeft: 'env(safe-area-inset-left, 0px)',
+        paddingRight: 'env(safe-area-inset-right, 0px)',
+      }}
+    >
+      {errorToast && (
+        <div
+          role="alert"
+          dir="rtl"
+          className="fixed top-3 left-1/2 -translate-x-1/2 z-[120] max-w-md w-[92%] px-4 py-3 rounded-2xl bg-gradient-to-r from-[#24093a]/95 via-[#180529]/95 to-[#24093a]/95 border-2 border-amber-400 text-amber-100 text-xs sm:text-sm font-black shadow-[0_12px_35px_rgba(0,0,0,0.9)] flex items-center justify-between gap-3 animate-in fade-in duration-200"
+        >
+          <span className="flex-1 text-right leading-relaxed">{errorToast}</span>
+          <button
+            type="button"
+            onClick={() => setErrorToast(null)}
+            className="w-6 h-6 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-200 flex items-center justify-center shrink-0 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {currentView === 'home' ? (
+        <MoroccanHomeScreen
+          onSelectMode={handleSelectHomeMode}
+          onOpenTableLobby={handleOpenTableLobby}
+          onOpenGameModes={() => setCurrentView('game_modes')}
+          onSelectGameModeType={(modeType, mode) => {
+            setLobbyGameModeType(modeType);
+            setLobbyMode(mode);
+            setCurrentView('lobby');
+          }}
+          onOpenShop={() => {
+            setActiveNavTab('shop');
+            setShowShopModal(true);
+          }}
+          onOpenFriends={() => {
+            setActiveNavTab('rooms');
+            setShowFriendsModal(true);
+          }}
+          onOpenEvents={() => {
+            setActiveNavTab('stats');
+            setShowEventsViewModal(true);
+          }}
+          onOpenClubs={() => {
+            setActiveNavTab('profile');
+            setShowClubsViewModal(true);
+          }}
+          onOpenProfile={() => {
+            setActiveNavTab('profile');
+            setShowProfileModal(true);
+          }}
+          onOpenSettings={() => setShowSettingsViewModal(true)}
+          onOpenLeaderboard={() => setShowLeaderboardModal(true)}
+          onOpenRewards={() => setShowRewardsModal(true)}
+          onOpenGifts={() => setShowGiftsModal(true)}
+          onOpenJoinCode={() => setShowJoinCodeModal(true)}
+          onJoinByRoomCode={handleJoinRoomByCode}
+          onShareGame={handleShareGame}
+          invitedRoomCode={invitedCodeFromUrl}
+          invitedRoomInfo={invitedRoomInfo}
+          playerName={playerName || (lang === 'darija' ? 'سفيان الزيرو' : 'سفيان الزيرو')}
+          playerAvatar={playerAvatar}
+          playerCoins={playerCoins}
+          playerGems={playerGems}
+          playerLevel={playerLevel}
+          playerXp={playerXp}
+          lang={lang}
+          isFacebookConnected={isFacebookConnected}
+          onLoginFacebook={handleLoginFacebook}
+          activeRoomState={roomState}
+          onReturnToGame={() =>
+            setCurrentView(roomState?.status === 'WAITING' ? 'room_lobby' : 'game')
+          }
+        />
+      ) : currentView === 'game_modes' ? (
+        <GameModesView
+          isOpen={currentView === 'game_modes'}
+          onClose={() => setCurrentView('home')}
+          onSelectMode={(modeType, modePlayers) => {
+            setLobbyGameModeType(modeType);
+            setLobbyMode(modePlayers);
+            setCurrentView('lobby');
+          }}
+          onJoinByRoomCode={handleJoinRoomByCode}
+          lang={lang === 'darija' ? 'darija' : 'msa'}
+          playerCoins={playerCoins}
+          playerGems={playerGems}
+          playerLevel={playerLevel}
+        />
+      ) : currentView === 'lobby' ? (
+        <MoroccanTableLobby
+          initialMode={lobbyMode}
+          initialGameModeType={lobbyGameModeType}
+          playerCoins={playerCoins}
+          playerGems={playerGems}
+          playerLevel={playerLevel}
+          playerXp={playerXp}
+          playerName={playerName || (lang === 'darija' ? 'سفيان الزيرو' : 'سفيان الزيرو')}
+          playerAvatar={playerAvatar}
+          lang={lang}
+          onClose={() => setCurrentView('home')}
+          onEnterTable={handleEnterPaidTable}
+          onJoinByRoomCode={handleJoinRoomByCode}
+          onOpenShop={() => {
+            setActiveNavTab('shop');
+            setShowShopModal(true);
+          }}
+          onClaimTestGems={handleClaimTestGems}
+          activeRoomState={roomState}
+          onReturnToGame={() =>
+            setCurrentView(roomState?.status === 'WAITING' ? 'room_lobby' : 'game')
+          }
+        />
+      ) : currentView === 'room_lobby' ? (
+        <RoomLobbyView
+          isOpen={currentView === 'room_lobby'}
+          roomCode={roomState?.roomCode || pendingRoomCode || '—'}
+          gameModeType={roomState?.gameModeType || lobbyGameModeType}
+          tableTier={(roomState?.tableTier as TableTierId) || selectedTableTier}
+          players={
+            roomState?.players && roomState.players.length > 0
+              ? roomState.players
+              : [
+                  {
+                    playerId,
+                    name: playerName.trim() || (lang === 'darija' ? 'سفيان الزيرو' : 'Soufiane'),
+                    avatar: playerAvatar,
+                    isHost: true,
+                    connected: true,
+                    assignedColors: [localPreferredColor],
+                  },
+                ]
+          }
+          myPlayerId={playerId}
+          isHost={!roomState || Boolean(roomState.players.find((p) => p.playerId === playerId)?.isHost)}
+          turnDurationSeconds={roomState ? (roomState.turnDurationSeconds || 30) : 30}
+          onUpdateTurnDuration={(seconds) => {
+            if (!roomState) return;
+            socketRef.current?.emit('update_turn_duration', {
+              roomCode: roomState.roomCode,
+              playerId,
+              turnDurationSeconds: seconds,
+            });
+          }}
+          onPickColor={handlePickColor}
+          matchDurationSeconds={roomState ? (roomState.matchDurationSeconds ?? null) : 600}
+          onUpdateMatchTime={(seconds) => {
+            if (!roomState) return;
+            socketRef.current?.emit('update_match_time', {
+              roomCode: roomState.roomCode,
+              playerId,
+              matchDurationSeconds: seconds,
+            });
+          }}
+          onConfirmMatchReady={(ready) => {
+            if (!roomState) return;
+            socketRef.current?.emit('confirm_match_ready', {
+              roomCode: roomState.roomCode,
+              playerId,
+              isReady: ready,
+            });
+          }}
+          onStartMatch={() => {
+            if (roomState && roomState.status === 'WAITING') {
+              const humanCount = roomState.players.filter((p) => !p.isBot).length;
+              handleStartGame(humanCount < 2);
+            } else if (!roomState) {
+              setCurrentView('game');
+            }
+          }}
+          onInviteFriends={() => setShowFriendsModal(true)}
+          onShareGame={handleShareGame}
+          voiceController={voiceController}
+          onOpenChat={() => setShowChatAndVoiceModal(true)}
+          onClose={() => setCurrentView('lobby')}
+          lang={lang === 'darija' ? 'darija' : 'msa'}
+        />
+      ) : currentView === 'waiting_room' ? (
+        <WaitingRoomView
+          isOpen={currentView === 'waiting_room'}
+          onClose={() => setCurrentView('room_lobby')}
+          player1={{
+            name: playerName.trim() || (lang === 'darija' ? 'سفيان الزيرو' : 'Soufiane'),
+            avatar: playerAvatar,
+          }}
+          player2={{
+            name: roomState?.players?.find((p) => p.playerId !== playerId)?.name || 'Adil',
+            avatar: roomState?.players?.find((p) => p.playerId !== playerId)?.avatar || '👑',
+          }}
+          readyCount={2}
+          totalPlayers={lobbyGameModeType === '1v1_classic' ? 2 : 4}
+          onProceedToGame={() => setCurrentView('game')}
+          lang={lang === 'darija' ? 'darija' : 'msa'}
+        />
+      ) : (
+        <MoroccanInGameView
+          roomState={roomState}
+          legalMoves={legalMoves}
+          myColors={myColors}
+          playerId={playerId}
+          playerName={playerName}
+          playerAvatar={playerAvatar}
+          isMyTurn={Boolean(isMyTurn)}
+          activeColor={activeColor}
+          remainingSeconds={remainingSeconds}
+          currentBoardRotation={currentBoardRotation}
+          manualRotationOffset={manualRotationOffset}
+          onRotateBoard={() => setManualRotationOffset((prev) => (prev + 90) % 360)}
+          onResetBoardRotation={() => setManualRotationOffset(0)}
+          myPrimaryColor={myPrimaryColor}
+          themeMode={themeMode}
+          animatingPawns={animatingPawns}
+          pawnSize={pawnSize}
+          isRollingAnim={isRollingAnim}
+          onSelectPawnMove={handleSelectPawnMove}
+          onRollDice={handleRollDice}
+          onBoardDice={onBoardDice}
+          activeReactions={activeReactions}
+          onSendReaction={handleSendReaction}
+          isVoiceActive={voiceController.isWebRTCConnected}
+          onToggleVoice={() => {
+            if (!voiceController.inVoiceSession) {
+              void voiceController.joinVoice();
+            } else {
+              voiceController.toggleMute();
+            }
+          }}
+          voiceController={voiceController}
+          onShareGame={handleShareGame}
+          onOpenPauseMenu={() => setShowPauseMenuModal(true)}
+          onOpenSoundSettings={() => setShowSoundModal(true)}
+          onOpenChat={() => setShowChatAndVoiceModal(true)}
+          onCreateTableFallback={(e) => handleCreateTable(e)}
+          lang={lang === 'darija' ? 'darija' : 'msa'}
+        />
+      )}
+
+      {/* Room Rules & Custom Settings Modal */}
+      {showRulesModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200">
+          <div className="w-full max-w-2xl bg-[#140D08] border-2 border-amber-500/80 rounded-2xl p-4 sm:p-5 max-h-[88vh] overflow-y-auto shadow-2xl">
+            <div className="flex items-center justify-between pb-3 border-b border-amber-900/60 mb-3">
+              <div className="flex items-center gap-2">
+                <Sliders className="w-5 h-5 text-amber-400" />
+                <h3 className="text-base font-black text-amber-400 font-display">
+                  {lang === 'darija'
+                    ? 'قواعد وإعدادات الطاولة (Room Rules)'
+                    : 'قواعد وإعدادات الطاولة (Room Rules)'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowRulesModal(false)}
+                className="p-1 rounded-lg text-slate-400 hover:text-white bg-slate-900 border border-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <RulesDrawer
+              rules={roomState ? roomState.rules : DEFAULT_MOROCCAN_RULES}
+              mode={roomState ? roomState.mode : selectedMode}
+              isHost={roomState ? isHost : true}
+              isWaiting={roomState ? roomState.status === 'WAITING' : true}
+              lang={lang}
+              onUpdateRules={(m, r) => {
+                if (roomState) {
+                  handleUpdateRules(m, r);
+                } else {
+                  setSelectedMode(m);
+                  if (r.boardTheme) setThemeMode(r.boardTheme);
+                }
+              }}
+              onTriggerScenario={handleTriggerScenario}
+              onForceRoll={handleRollDice}
+              canForceRoll={Boolean(roomState && isMyTurn)}
+              soundConfig={soundConfig}
+              onUpdateSoundCategory={handleUpdateSoundCategory}
+              onOpenSoundModal={() => setShowSoundModal(true)}
+              onClose={() => setShowRulesModal(false)}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Granular Sound Effects Categories Settings Modal */}
+      <SoundSettingsModal
+        isOpen={showSoundModal}
+        onClose={() => setShowSoundModal(false)}
+        lang={lang}
+        soundConfig={soundConfig}
+        onUpdateCategory={handleUpdateSoundCategory}
+        onResetDefault={handleResetDefaultSound}
+        pawnSize={pawnSize}
+        onChangePawnSize={(sz) => {
+          setPawnSize(sz);
+          safeSetLocal('moroccan_parchisi_pawn_size', sz);
+        }}
+      />
+
+      {/* In-Game Friends List & WhatsApp / Facebook Invitation Modal */}
+      <FriendsModal
+        isOpen={showFriendsModal}
+        onClose={() => setShowFriendsModal(false)}
+        roomCode={roomState?.roomCode}
+        currentUserId={playerId}
+        currentUserName={playerName || (lang === 'darija' ? 'سفيان الزيرو' : 'سفيان الزيرو')}
+        currentUserAvatar={playerAvatar}
+        lang={lang}
+        socket={socketRef.current}
+        isFacebookConnected={isFacebookConnected}
+        facebookProfile={facebookProfile}
+        onLoginFacebook={handleLoginFacebook}
+        onLogoutFacebook={handleLogoutFacebook}
+        onJoinRoomDirectly={handleDirectJoinCode}
+      />
+
+      {/* Leaderboard Modal (الترتيب) */}
+      <LeaderboardModal
+        isOpen={showLeaderboardModal}
+        onClose={() => setShowLeaderboardModal(false)}
+        lang={lang}
+      />
+
+      {/* Rewards Modal (المكافآت) */}
+      <RewardsModal
+        isOpen={showRewardsModal}
+        onClose={() => setShowRewardsModal(false)}
+        lang={lang}
+      />
+
+      {/* Daily Gifts Modal (الهدايا) */}
+      <GiftsModal
+        isOpen={showGiftsModal}
+        onClose={() => setShowGiftsModal(false)}
+        lang={lang}
+      />
+
+      {/* Safe Exit / Return to Lobby Confirmation Modal */}
+      <ExitConfirmModal
+        isOpen={showExitConfirmModal}
+        onClose={() => setShowExitConfirmModal(false)}
+        onConfirm={handleLeaveRoom}
+        lang={lang}
+      />
+
+      {/* Join Table by Code Modal */}
+      <JoinCodeModal
+        isOpen={showJoinCodeModal}
+        onClose={() => setShowJoinCodeModal(false)}
+        onJoin={handleDirectJoinCode}
+        lang={lang}
+      />
+
+      {/* Moroccan Heritage Shop Modal */}
+      <ShopModal
+        isOpen={showShopModal}
+        onClose={() => setShowShopModal(false)}
+        lang={lang}
+      />
+
+      {/* Player Profile & Custom Avatar Modal */}
+      <ProfileModal
+        isOpen={showProfileModal}
+        onClose={() => setShowProfileModal(false)}
+        playerName={playerName || (lang === 'darija' ? 'سفيان الزيرو' : 'سفيان الزيرو')}
+        playerAvatar={playerAvatar}
+        onSaveProfile={handleSaveProfile}
+        lang={lang}
+        onLoginFacebook={handleLoginFacebook}
+        isFacebookConnected={isFacebookConnected}
+        onLogoutFacebook={handleLogoutFacebook}
+      />
+
+      {/* Statistics & Match History Modal */}
+      <StatsModal
+        isOpen={showStatsModal}
+        onClose={() => setShowStatsModal(false)}
+        lang={lang}
+        history={(roomState?.history || []).map((h) => ({
+          id: h.id,
+          messageDarija: h.textDarija,
+          messageMSA: h.textMSA,
+          type: 'move',
+        }))}
+      />
+
+      {/* Winner Celebration Modal */}
+      <VictoryModal
+        isOpen={showVictoryModal && Boolean(roomState?.status === 'FINISHED')}
+        onClose={() => setShowVictoryModal(false)}
+        winnerName={roomState?.winnerName || 'بطل الجولة'}
+        winnerAvatar={
+          roomState?.players.find((p) => p.playerId === roomState.winnerPlayerId)?.avatar ||
+          (roomState?.winnerPlayerId === playerId ? playerAvatar : '👑')
+        }
+        isLocalWinner={roomState?.winnerPlayerId === playerId}
+        isDraw={Boolean(roomState?.isDraw)}
+        winReason={roomState?.winReason}
+        matchTimeResultBreakdown={roomState?.matchTimeResultBreakdown}
+        placements={roomState?.placements}
+        onRematch={handleRestartGame}
+        lang={lang}
+      />
+
+      {/* Real-time In-Game Chat Drawer */}
+      <ChatDrawer
+        isOpen={showChatDrawer}
+        onClose={() => setShowChatDrawer(false)}
+        messages={chatMessages}
+        onSendMessage={handleSendChatMessage}
+        myPlayerId={playerId}
+        lang={lang}
+      />
+
+      {/* Screen 7: Pause Menu Modal */}
+      <PauseMenuModal
+        isOpen={showPauseMenuModal}
+        onResume={() => setShowPauseMenuModal(false)}
+        onQuit={() => {
+          setShowPauseMenuModal(false);
+          setShowExitConfirmModal(true);
+        }}
+        onOpenSettings={() => {
+          setShowPauseMenuModal(false);
+          setShowSettingsViewModal(true);
+        }}
+        onShareGame={handleShareGame}
+        onReport={() => {
+          setShowPauseMenuModal(false);
+          setErrorToast(lang === 'darija' ? 'تم تسجيل البلاغ بنجاح!' : 'تم إرسال البلاغ بنجاح!');
+          setTimeout(() => setErrorToast(null), 3000);
+        }}
+        lang={lang === 'darija' ? 'darija' : 'msa'}
+      />
+
+      {/* Screen 8: Match Result / Victoire Modal */}
+      <MatchResultView
+        isOpen={showVictoryModal}
+        winnerName={roomState?.winnerName || playerName || (lang === 'darija' ? 'سفيان' : 'Soufiane')}
+        winnerAvatar={
+          roomState?.players.find((p) => p.playerId === roomState.winnerPlayerId)?.avatar ||
+          playerAvatar
+        }
+        placements={roomState?.placements || []}
+        isDraw={Boolean(roomState?.isDraw)}
+        winReason={roomState?.winReason}
+        matchTimeResultBreakdown={roomState?.matchTimeResultBreakdown}
+        onPlayAgain={() => {
+          setShowVictoryModal(false);
+          handleRestartGame();
+        }}
+        onReturnHome={() => {
+          setShowVictoryModal(false);
+          setCurrentView('home');
+        }}
+        lang={lang === 'darija' ? 'darija' : 'msa'}
+      />
+
+      {/* Screen 9: Mon Profil View Modal */}
+      <ProfileViewModal
+        isOpen={showProfileModal}
+        onClose={() => setShowProfileModal(false)}
+        playerName={playerName || (lang === 'darija' ? 'سفيان الزيرو' : 'Soufiane')}
+        playerAvatar={playerAvatar}
+        playerCoins={playerCoins}
+        playerGems={playerGems}
+        playerLevel={playerLevel}
+        playerXp={playerXp}
+        isFacebookConnected={isFacebookConnected}
+        facebookProfile={facebookProfile}
+        onLoginFacebook={handleLoginFacebook}
+        onLogoutFacebook={handleLogoutFacebook}
+        onSaveProfile={(name, avatar) => handleSaveProfile({ name, avatar })}
+        lang={lang === 'darija' ? 'darija' : 'msa'}
+      />
+
+      {/* Screen 10: Boutique / Shop Modal */}
+      <ShopViewModal
+        isOpen={showShopModal}
+        onClose={() => setShowShopModal(false)}
+        playerCoins={playerCoins}
+        playerGems={playerGems}
+        onClaimGems={(_amt) => handleClaimTestGems()}
+        lang={lang === 'darija' ? 'darija' : 'msa'}
+      />
+
+      {/* Screen 11: Amis / Friends Modal */}
+      <FriendsViewModal
+        isOpen={showFriendsModal}
+        onClose={() => setShowFriendsModal(false)}
+        isFacebookConnected={isFacebookConnected}
+        facebookProfile={facebookProfile}
+        onLoginFacebook={handleLoginFacebook}
+        onLogoutFacebook={handleLogoutFacebook}
+        roomCode={roomState?.roomCode}
+        onInviteFriend={(friendName) => {
+          setErrorToast(
+            lang === 'darija'
+              ? `تم إرسال دعوة الطاولة إلى ${friendName}`
+              : `تم إرسال دعوة المباراة إلى ${friendName}`
+          );
+          setTimeout(() => setErrorToast(null), 3000);
+        }}
+        lang={lang === 'darija' ? 'darija' : 'msa'}
+      />
+
+      {/* Screen 12: Événements / Events Modal */}
+      <EventsViewModal
+        isOpen={showEventsViewModal}
+        onClose={() => setShowEventsViewModal(false)}
+        onClaimReward={(type, amt) => {
+          if (type === 'coins') {
+            setPlayerCoins((prev) => prev + amt);
+            safeSetLocal('moroccan_parchisi_coins', String(playerCoins + amt));
+          } else {
+            setPlayerGems((prev) => prev + amt);
+            safeSetLocal('moroccan_parchisi_gems', String(playerGems + amt));
+          }
+        }}
+        lang={lang === 'darija' ? 'darija' : 'msa'}
+      />
+
+      {/* Screen 13: Clubs Modal */}
+      <ClubsViewModal
+        isOpen={showClubsViewModal}
+        onClose={() => setShowClubsViewModal(false)}
+        lang={lang === 'darija' ? 'darija' : 'msa'}
+      />
+
+      {/* Screen 14: Paramètres / Settings Modal */}
+      <SettingsViewModal
+        isOpen={showSettingsViewModal}
+        onClose={() => setShowSettingsViewModal(false)}
+        lang={lang === 'darija' ? 'darija' : 'msa'}
+        onToggleLang={() => setLang((prev) => (prev === 'darija' ? 'msa' : 'darija'))}
+        onLogout={() => {
+          safeRemoveLocal('moroccan_parchisi_player_id');
+          safeRemoveLocal('moroccan_parchisi_name');
+          window.location.reload();
+        }}
+      />
+
+      {/* Screen 15: Chat & Voice Chat Modal */}
+      <ChatAndVoiceModal
+        isOpen={showChatAndVoiceModal}
+        onClose={() => setShowChatAndVoiceModal(false)}
+        messages={chatMessages.map((m) => ({
+          id: m.id,
+          senderName: m.senderName,
+          text: m.text,
+          time: new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        }))}
+        onSendMessage={handleSendChatMessage}
+        isVoiceActive={voiceController.isWebRTCConnected}
+        onToggleVoice={() => {
+          if (!voiceController.inVoiceSession) {
+            void voiceController.joinVoice();
+          } else {
+            voiceController.toggleMute();
+          }
+        }}
+        voiceController={voiceController}
+        players={roomState?.players || []}
+        myPlayerId={playerId}
+        lang={lang === 'darija' ? 'darija' : 'msa'}
+      />
+
+      {/* Share Game Link Modal ("شارك اللعبة" Fallback & Social Apps Sheet) */}
+      <ShareGameModal
+        isOpen={showShareGameModal}
+        onClose={() => setShowShareGameModal(false)}
+        roomCode={activeShareRoomCode}
+        lang={lang}
+      />
+    </div>
+  );
+}

@@ -1,0 +1,878 @@
+{
+  "test-player-sufficient-1794869388848": {
+    "id": "test-player-sufficient-1794869388848",
+    "name": "سفيان طنجة",
+    "avatar": "👑",
+    "isFacebookAuth": false,
+    "createdAt": 1794869388848,
+    "lastLogin": 1794869388850,
+    "coins": 10000,
+    "gems": 25000,
+    "level": 15,
+    "xp": 24,
+    "unlockedDiceSkins": [
+      "classic_ebony_gold"
+    ],
+    "equippedDiceSkinId": "classic_ebony_gold",
+    "tempDiceSkinId": null,
+    "diceAdProgress": {},
+    "diceChallengeStats": {
+      "dailyDate": "2026-11-21",
+      "dailyPlayed": 0,
+      "dailyWon": 0,
+      "weeklyKey": "2026-W47",
+      "weeklyPlayed": 0,
+      "weeklyWon": 0
+    },
+    "unlockedBoardDesigns": [
+      "tangier_classic_board"
+    ],
+    "equippedBoardDesignId": "tangier_classic_board",
+    "boardAdProgress": {},
+    "unlockedPawnSkins": [
+      "tangier_jewel_crowns"
+    ],
+    "equippedPawnSkinId": "tangier_jewel_crowns",
+    "pawnAdProgress": {}
+  },
+  "test-player-lowcoins-1794869388875": {
+    "id": "test-player-lowcoins-1794869388875",
+    "name": "لاعب محتاج",
+    "avatar": "👑",
+    "isFacebookAuth": false,
+    "createdAt": 1794869388875,
+    "lastLogin": 1794869388876,
+    "coins": 1200,
+    "gems": 25000,
+    "level": 15,
+    "xp": 24,
+    "unlockedDiceSkins": [
+      "classic_ebony_gold"
+    ],
+    "equippedDiceSkinId": "classic_ebony_gold",
+    "tempDiceSkinId": null,
+    "diceAdProgress": {},
+    "diceChallengeStats": {
+      "dailyDate": "2026-11-21",
+      "dailyPlayed": 0,
+      "dailyWon": 0,
+      "weeklyKey": "2026-W47",
+      "weeklyPlayed": 0,
+      "weeklyWon": 0
+    },
+    "unlockedBoardDesigns": [
+      "tangier_classic_board"
+    ],
+    "equippedBoardDesignId": "tangier_classic_board",
+    "boardAdProgress": {},
+    "unlockedPawnSkins": [
+      "tangier_jewel_crowns"
+    ],
+    "equippedPawnSkinId": "tangier_jewel_crowns",
+    "pawnAdProgress": {}
+  },
+  "test-player-idempotent-1794869388876": {
+    "id": "test-player-idempotent-1794869388876",
+    "name": "سفيان الفايز",
+    "avatar": "👑",
+    "isFacebookAuth": false,
+    "createdAt": 1794869388876,
+    "lastLogin": 1794869388878,
+    "coins": 8000,
+    "gems": 25000,
+    "level": 15,
+    "xp": 24,
+    "unlockedDiceSkins": [
+      "classic_ebony_gold"
+    ],
+    "equippedDiceSkinId": "classic_ebony_gold",
+    "tempDiceSkinId": null,
+    "diceAdProgress": {},
+    "diceChallengeStats": {
+      "dailyDate": "2026-11-21",
+      "dailyPlayed": 0,
+      "dailyWon": 0,
+      "weeklyKey": "2026-W47",
+      "weeklyPlayed": 0,
+      "weeklyWon": 0
+    },
+    "unlockedBoardDesigns": [
+      "tangier_classic_board"
+    ],
+    "equippedBoardDesignId": "tangier_classic_board",
+    "boardAdProgress": {},
+    "unlockedPawnSkins": [
+      "tangier_jewel_crowns"
+    ],
+    "equippedPawnSkinId": "tangier_jewel_crowns",
+    "pawnAdProgress": {}
+  },
+  "test-player-rollback-1794869388878": {
+    "id": "test-player-rollback-1794869388878",
+    "name": "لاعب الاختبار",
+    "avatar": "👑",
+    "isFacebookAuth": false,
+    "createdAt": 1794869388878,
+    "lastLogin": 1794869388878,
+    "coins": 30000,
+    "gems": 25000,
+    "level": 15,
+    "xp": 24,
+    "unlockedDiceSkins": [
+      "classic_ebony_gold"
+    ],
+    "equippedDiceSkinId": "classic_ebony_gold",
+    "tempDiceSkinId": null,
+    "diceAdProgress": {},
+    "diceChallengeStats": {
+      "dailyDate": "2026-11-21",
+      "dailyPlayed": 0,
+      "dailyWon": 0,
+      "weeklyKey": "2026-W47",
+      "weeklyPlayed": 0,
+      "weeklyWon": 0
+    },
+    "unlockedBoardDesigns": [
+      "tangier_classic_board"
+    ],
+    "equippedBoardDesignId": "tangier_classic_board",
+    "boardAdProgress": {},
+    "unlockedPawnSkins": [
+      "tangier_jewel_crowns"
+    ],
+    "equippedPawnSkinId": "tangier_jewel_crowns",
+    "pawnAdProgress": {}
+  },
+  "test-player-reconnect-1794869388879": {
+    "id": "test-player-reconnect-1794869388879",
+    "name": "سفيان العائد",
+    "avatar": "👑",
+    "isFacebookAuth": false,
+    "createdAt": 1794869388879,
+    "lastLogin": 1794869388879,
+    "coins": 9200,
+    "gems": 18450,
+    "level": 15,
+    "xp": 24,
+    "unlockedDiceSkins": [
+      "classic_ebony_gold"
+    ],
+    "equippedDiceSkinId": "classic_ebony_gold",
+    "tempDiceSkinId": null,
+    "diceAdProgress": {},
+    "diceChallengeStats": {
+      "dailyDate": "2026-11-21",
+      "dailyPlayed": 0,
+      "dailyWon": 0,
+      "weeklyKey": "2026-W47",
+      "weeklyPlayed": 0,
+      "weeklyWon": 0
+    },
+    "unlockedBoardDesigns": [
+      "tangier_classic_board"
+    ],
+    "equippedBoardDesignId": "tangier_classic_board",
+    "boardAdProgress": {},
+    "unlockedPawnSkins": [
+      "tangier_jewel_crowns"
+    ],
+    "equippedPawnSkinId": "tangier_jewel_crowns",
+    "pawnAdProgress": {}
+  },
+  "p-mode-2-1794869388879": {
+    "id": "p-mode-2-1794869388879",
+    "name": "سفيان الزيرو",
+    "avatar": "👑",
+    "isFacebookAuth": false,
+    "createdAt": 1794869388879,
+    "lastLogin": 1794869388880,
+    "coins": 4700,
+    "gems": 25000,
+    "level": 15,
+    "xp": 24,
+    "unlockedDiceSkins": [
+      "classic_ebony_gold"
+    ],
+    "equippedDiceSkinId": "classic_ebony_gold",
+    "tempDiceSkinId": null,
+    "diceAdProgress": {},
+    "diceChallengeStats": {
+      "dailyDate": "2026-11-21",
+      "dailyPlayed": 0,
+      "dailyWon": 0,
+      "weeklyKey": "2026-W47",
+      "weeklyPlayed": 0,
+      "weeklyWon": 0
+    },
+    "unlockedBoardDesigns": [
+      "tangier_classic_board"
+    ],
+    "equippedBoardDesignId": "tangier_classic_board",
+    "boardAdProgress": {},
+    "unlockedPawnSkins": [
+      "tangier_jewel_crowns"
+    ],
+    "equippedPawnSkinId": "tangier_jewel_crowns",
+    "pawnAdProgress": {}
+  },
+  "p-mode-3-1794869388881": {
+    "id": "p-mode-3-1794869388881",
+    "name": "سفيان الزيرو",
+    "avatar": "👑",
+    "isFacebookAuth": false,
+    "createdAt": 1794869388881,
+    "lastLogin": 1794869388881,
+    "coins": 4700,
+    "gems": 25000,
+    "level": 15,
+    "xp": 24,
+    "unlockedDiceSkins": [
+      "classic_ebony_gold"
+    ],
+    "equippedDiceSkinId": "classic_ebony_gold",
+    "tempDiceSkinId": null,
+    "diceAdProgress": {},
+    "diceChallengeStats": {
+      "dailyDate": "2026-11-21",
+      "dailyPlayed": 0,
+      "dailyWon": 0,
+      "weeklyKey": "2026-W47",
+      "weeklyPlayed": 0,
+      "weeklyWon": 0
+    },
+    "unlockedBoardDesigns": [
+      "tangier_classic_board"
+    ],
+    "equippedBoardDesignId": "tangier_classic_board",
+    "boardAdProgress": {},
+    "unlockedPawnSkins": [
+      "tangier_jewel_crowns"
+    ],
+    "equippedPawnSkinId": "tangier_jewel_crowns",
+    "pawnAdProgress": {}
+  },
+  "p-mode-4-1794869388882": {
+    "id": "p-mode-4-1794869388882",
+    "name": "سفيان الزيرو",
+    "avatar": "👑",
+    "isFacebookAuth": false,
+    "createdAt": 1794869388882,
+    "lastLogin": 1794869388883,
+    "coins": 4700,
+    "gems": 25000,
+    "level": 15,
+    "xp": 24,
+    "unlockedDiceSkins": [
+      "classic_ebony_gold"
+    ],
+    "equippedDiceSkinId": "classic_ebony_gold",
+    "tempDiceSkinId": null,
+    "diceAdProgress": {},
+    "diceChallengeStats": {
+      "dailyDate": "2026-11-21",
+      "dailyPlayed": 0,
+      "dailyWon": 0,
+      "weeklyKey": "2026-W47",
+      "weeklyPlayed": 0,
+      "weeklyWon": 0
+    },
+    "unlockedBoardDesigns": [
+      "tangier_classic_board"
+    ],
+    "equippedBoardDesignId": "tangier_classic_board",
+    "boardAdProgress": {},
+    "unlockedPawnSkins": [
+      "tangier_jewel_crowns"
+    ],
+    "equippedPawnSkinId": "tangier_jewel_crowns",
+    "pawnAdProgress": {}
+  },
+  "health-check-probe": {
+    "id": "health-check-probe",
+    "name": "سفيان الزيرو",
+    "avatar": "👑",
+    "isFacebookAuth": false,
+    "createdAt": 1795086999705,
+    "lastLogin": 1795086999705,
+    "coins": 7200,
+    "gems": 25120,
+    "level": 15,
+    "xp": 24,
+    "unlockedDiceSkins": [
+      "classic_ebony_gold"
+    ],
+    "equippedDiceSkinId": "classic_ebony_gold",
+    "tempDiceSkinId": null,
+    "diceAdProgress": {},
+    "diceChallengeStats": {
+      "dailyDate": "2026-11-21",
+      "dailyPlayed": 0,
+      "dailyWon": 0,
+      "weeklyKey": "2026-W47",
+      "weeklyPlayed": 0,
+      "weeklyWon": 0
+    },
+    "unlockedBoardDesigns": [
+      "tangier_classic_board"
+    ],
+    "equippedBoardDesignId": "tangier_classic_board",
+    "boardAdProgress": {},
+    "unlockedPawnSkins": [
+      "tangier_jewel_crowns"
+    ],
+    "equippedPawnSkinId": "tangier_jewel_crowns",
+    "pawnAdProgress": {}
+  },
+  "probe_dice_test": {
+    "id": "probe_dice_test",
+    "name": "سفيان الزيرو",
+    "avatar": "👑",
+    "isFacebookAuth": false,
+    "createdAt": 1795095929581,
+    "lastLogin": 1795095929677,
+    "coins": 5200,
+    "gems": 25000,
+    "level": 15,
+    "xp": 24,
+    "unlockedDiceSkins": [
+      "classic_ebony_gold"
+    ],
+    "equippedDiceSkinId": "classic_ebony_gold",
+    "tempDiceSkinId": null,
+    "diceAdProgress": {
+      "boughaz_breeze": 1
+    },
+    "diceChallengeStats": {
+      "dailyDate": "2026-11-21",
+      "dailyPlayed": 0,
+      "dailyWon": 0,
+      "weeklyKey": "2026-W47",
+      "weeklyPlayed": 0,
+      "weeklyWon": 0
+    },
+    "unlockedBoardDesigns": [
+      "tangier_classic_board"
+    ],
+    "equippedBoardDesignId": "tangier_classic_board",
+    "boardAdProgress": {},
+    "unlockedPawnSkins": [
+      "tangier_jewel_crowns"
+    ],
+    "equippedPawnSkinId": "tangier_jewel_crowns",
+    "pawnAdProgress": {}
+  },
+  "probe_board_verify_1795098952045": {
+    "id": "probe_board_verify_1795098952045",
+    "name": "سفيان الزيرو",
+    "avatar": "👑",
+    "isFacebookAuth": false,
+    "createdAt": 1795098952049,
+    "lastLogin": 1795098952083,
+    "coins": 3700,
+    "gems": 25000,
+    "level": 15,
+    "xp": 24,
+    "unlockedDiceSkins": [
+      "classic_ebony_gold"
+    ],
+    "equippedDiceSkinId": "classic_ebony_gold",
+    "tempDiceSkinId": null,
+    "unlockedBoardDesigns": [
+      "tangier_classic_board",
+      "northern_zellige_board"
+    ],
+    "equippedBoardDesignId": "northern_zellige_board",
+    "diceAdProgress": {},
+    "boardAdProgress": {
+      "cafe_hafa_tangier": 1
+    },
+    "diceChallengeStats": {
+      "dailyDate": "2026-11-21",
+      "dailyPlayed": 0,
+      "dailyWon": 0,
+      "weeklyKey": "2026-W47",
+      "weeklyPlayed": 0,
+      "weeklyWon": 0
+    },
+    "unlockedPawnSkins": [
+      "tangier_jewel_crowns"
+    ],
+    "equippedPawnSkinId": "tangier_jewel_crowns",
+    "pawnAdProgress": {}
+  },
+  "mp-1795099046303-t6f8en": {
+    "id": "mp-1795099046303-t6f8en",
+    "name": "سفيان الزيرو",
+    "avatar": "👑",
+    "isFacebookAuth": false,
+    "createdAt": 1795099176372,
+    "lastLogin": 1795099216880,
+    "coins": 5200,
+    "gems": 25000,
+    "level": 15,
+    "xp": 24,
+    "unlockedDiceSkins": [
+      "classic_ebony_gold"
+    ],
+    "equippedDiceSkinId": "classic_ebony_gold",
+    "tempDiceSkinId": null,
+    "unlockedBoardDesigns": [
+      "tangier_classic_board"
+    ],
+    "equippedBoardDesignId": "tangier_classic_board",
+    "diceAdProgress": {},
+    "boardAdProgress": {},
+    "diceChallengeStats": {
+      "dailyDate": "2026-11-21",
+      "dailyPlayed": 0,
+      "dailyWon": 0,
+      "weeklyKey": "2026-W47",
+      "weeklyPlayed": 0,
+      "weeklyWon": 0
+    },
+    "unlockedPawnSkins": [
+      "tangier_jewel_crowns"
+    ],
+    "equippedPawnSkinId": "tangier_jewel_crowns",
+    "pawnAdProgress": {}
+  },
+  "mp-1795099279840-64543w": {
+    "id": "mp-1795099279840-64543w",
+    "name": "سفيان الزيرو",
+    "avatar": "👑",
+    "isFacebookAuth": false,
+    "createdAt": 1795099280003,
+    "lastLogin": 1795106015479,
+    "coins": 5200,
+    "gems": 25000,
+    "level": 15,
+    "xp": 24,
+    "unlockedDiceSkins": [
+      "classic_ebony_gold"
+    ],
+    "equippedDiceSkinId": "classic_ebony_gold",
+    "tempDiceSkinId": null,
+    "unlockedBoardDesigns": [
+      "tangier_classic_board"
+    ],
+    "equippedBoardDesignId": "tangier_classic_board",
+    "diceAdProgress": {},
+    "boardAdProgress": {},
+    "diceChallengeStats": {
+      "dailyDate": "2026-11-21",
+      "dailyPlayed": 0,
+      "dailyWon": 0,
+      "weeklyKey": "2026-W47",
+      "weeklyPlayed": 0,
+      "weeklyWon": 0
+    },
+    "unlockedPawnSkins": [
+      "tangier_jewel_crowns"
+    ],
+    "equippedPawnSkinId": "tangier_jewel_crowns",
+    "pawnAdProgress": {}
+  },
+  "probe_all_12_dice_1795099384914": {
+    "id": "probe_all_12_dice_1795099384914",
+    "name": "سفيان الزيرو",
+    "avatar": "👑",
+    "isFacebookAuth": false,
+    "createdAt": 1795099385036,
+    "lastLogin": 1795099385238,
+    "coins": 18700,
+    "gems": 25000,
+    "level": 15,
+    "xp": 24,
+    "unlockedDiceSkins": [
+      "classic_ebony_gold",
+      "northern_zellige",
+      "royal_ivory_jade",
+      "royal_crystal_gold",
+      "black_marble_silver",
+      "boughaz_breeze",
+      "purple_neon",
+      "marrakesh_ruby",
+      "polished_bronze",
+      "tangier_dawn",
+      "silver_moon",
+      "golden_sultan"
+    ],
+    "equippedDiceSkinId": "golden_sultan",
+    "tempDiceSkinId": null,
+    "unlockedBoardDesigns": [
+      "tangier_classic_board"
+    ],
+    "equippedBoardDesignId": "tangier_classic_board",
+    "diceAdProgress": {
+      "boughaz_breeze": 3,
+      "purple_neon": 5,
+      "marrakesh_ruby": 10
+    },
+    "boardAdProgress": {},
+    "diceChallengeStats": {
+      "dailyDate": "2026-11-21",
+      "dailyPlayed": 0,
+      "dailyWon": 0,
+      "weeklyKey": "2026-W47",
+      "weeklyPlayed": 0,
+      "weeklyWon": 0
+    },
+    "unlockedPawnSkins": [
+      "tangier_jewel_crowns"
+    ],
+    "equippedPawnSkinId": "tangier_jewel_crowns",
+    "pawnAdProgress": {}
+  },
+  "mp-1795106009850-aiyh9d": {
+    "id": "mp-1795106009850-aiyh9d",
+    "name": "سفيان الزيرو",
+    "avatar": "👑",
+    "isFacebookAuth": false,
+    "createdAt": 1795106016146,
+    "lastLogin": 1795106206431,
+    "coins": 5200,
+    "gems": 25000,
+    "level": 15,
+    "xp": 24,
+    "unlockedDiceSkins": [
+      "classic_ebony_gold"
+    ],
+    "equippedDiceSkinId": "classic_ebony_gold",
+    "tempDiceSkinId": null,
+    "unlockedBoardDesigns": [
+      "tangier_classic_board"
+    ],
+    "equippedBoardDesignId": "tangier_classic_board",
+    "diceAdProgress": {},
+    "boardAdProgress": {},
+    "diceChallengeStats": {
+      "dailyDate": "2026-11-21",
+      "dailyPlayed": 0,
+      "dailyWon": 0,
+      "weeklyKey": "2026-W47",
+      "weeklyPlayed": 0,
+      "weeklyWon": 0
+    },
+    "unlockedPawnSkins": [
+      "tangier_jewel_crowns"
+    ],
+    "equippedPawnSkinId": "tangier_jewel_crowns",
+    "pawnAdProgress": {}
+  },
+  "probe_base_board_1795106218862": {
+    "id": "probe_base_board_1795106218862",
+    "name": "سفيان الزيرو",
+    "avatar": "👑",
+    "isFacebookAuth": false,
+    "createdAt": 1795106218865,
+    "lastLogin": 1795106218897,
+    "coins": 3700,
+    "gems": 25000,
+    "level": 15,
+    "xp": 24,
+    "unlockedDiceSkins": [
+      "classic_ebony_gold"
+    ],
+    "equippedDiceSkinId": "classic_ebony_gold",
+    "tempDiceSkinId": null,
+    "unlockedBoardDesigns": [
+      "tangier_classic_board",
+      "northern_zellige_board"
+    ],
+    "equippedBoardDesignId": "tangier_classic_board",
+    "diceAdProgress": {},
+    "boardAdProgress": {},
+    "diceChallengeStats": {
+      "dailyDate": "2026-11-21",
+      "dailyPlayed": 0,
+      "dailyWon": 0,
+      "weeklyKey": "2026-W47",
+      "weeklyPlayed": 0,
+      "weeklyWon": 0
+    },
+    "unlockedPawnSkins": [
+      "tangier_jewel_crowns"
+    ],
+    "equippedPawnSkinId": "tangier_jewel_crowns",
+    "pawnAdProgress": {}
+  },
+  "mp-1795107934204-tl3x61": {
+    "id": "mp-1795107934204-tl3x61",
+    "name": "سفيان الزيرو",
+    "avatar": "👑",
+    "isFacebookAuth": false,
+    "createdAt": 1795108214149,
+    "lastLogin": 1795108214149,
+    "coins": 5200,
+    "gems": 25000,
+    "level": 15,
+    "xp": 24,
+    "unlockedDiceSkins": [
+      "classic_ebony_gold"
+    ],
+    "equippedDiceSkinId": "classic_ebony_gold",
+    "tempDiceSkinId": null,
+    "unlockedBoardDesigns": [
+      "tangier_classic_board"
+    ],
+    "equippedBoardDesignId": "tangier_classic_board",
+    "diceAdProgress": {},
+    "boardAdProgress": {},
+    "diceChallengeStats": {
+      "dailyDate": "2026-11-21",
+      "dailyPlayed": 0,
+      "dailyWon": 0,
+      "weeklyKey": "2026-W47",
+      "weeklyPlayed": 0,
+      "weeklyWon": 0
+    },
+    "unlockedPawnSkins": [
+      "tangier_jewel_crowns"
+    ],
+    "equippedPawnSkinId": "tangier_jewel_crowns",
+    "pawnAdProgress": {}
+  },
+  "probe_luxury_wood_1795108273483": {
+    "id": "probe_luxury_wood_1795108273483",
+    "name": "سفيان الزيرو",
+    "avatar": "👑",
+    "isFacebookAuth": false,
+    "createdAt": 1795108273503,
+    "lastLogin": 1795108273524,
+    "coins": 5200,
+    "gems": 25000,
+    "level": 15,
+    "xp": 24,
+    "unlockedDiceSkins": [
+      "classic_ebony_gold"
+    ],
+    "equippedDiceSkinId": "classic_ebony_gold",
+    "tempDiceSkinId": null,
+    "unlockedBoardDesigns": [
+      "tangier_classic_board",
+      "tangier_luxury_wood"
+    ],
+    "equippedBoardDesignId": "tangier_luxury_wood",
+    "diceAdProgress": {},
+    "boardAdProgress": {
+      "tangier_luxury_wood": 3
+    },
+    "diceChallengeStats": {
+      "dailyDate": "2026-11-21",
+      "dailyPlayed": 0,
+      "dailyWon": 0,
+      "weeklyKey": "2026-W47",
+      "weeklyPlayed": 0,
+      "weeklyWon": 0
+    },
+    "unlockedPawnSkins": [
+      "tangier_jewel_crowns"
+    ],
+    "equippedPawnSkinId": "tangier_jewel_crowns",
+    "pawnAdProgress": {}
+  },
+  "adsense_verify_1795109664207": {
+    "id": "adsense_verify_1795109664207",
+    "name": "سفيان الزيرو",
+    "avatar": "👑",
+    "isFacebookAuth": false,
+    "createdAt": 1795109664229,
+    "lastLogin": 1795109664246,
+    "coins": 5200,
+    "gems": 25000,
+    "level": 15,
+    "xp": 24,
+    "unlockedDiceSkins": [
+      "classic_ebony_gold"
+    ],
+    "equippedDiceSkinId": "classic_ebony_gold",
+    "tempDiceSkinId": null,
+    "unlockedBoardDesigns": [
+      "tangier_classic_board"
+    ],
+    "equippedBoardDesignId": "tangier_classic_board",
+    "diceAdProgress": {
+      "boughaz_breeze": 1
+    },
+    "boardAdProgress": {
+      "tangier_luxury_wood": 1
+    },
+    "diceChallengeStats": {
+      "dailyDate": "2026-11-21",
+      "dailyPlayed": 0,
+      "dailyWon": 0,
+      "weeklyKey": "2026-W47",
+      "weeklyPlayed": 0,
+      "weeklyWon": 0
+    },
+    "unlockedPawnSkins": [
+      "tangier_jewel_crowns"
+    ],
+    "equippedPawnSkinId": "tangier_jewel_crowns",
+    "pawnAdProgress": {}
+  },
+  "mp-1795126415820-wh7cbz": {
+    "id": "mp-1795126415820-wh7cbz",
+    "name": "سفيان الزيرو",
+    "avatar": "👑",
+    "isFacebookAuth": false,
+    "createdAt": 1795126415923,
+    "lastLogin": 1795126979203,
+    "coins": 5200,
+    "gems": 24500,
+    "level": 15,
+    "xp": 24,
+    "unlockedDiceSkins": [
+      "classic_ebony_gold"
+    ],
+    "equippedDiceSkinId": "classic_ebony_gold",
+    "tempDiceSkinId": null,
+    "unlockedBoardDesigns": [
+      "tangier_classic_board"
+    ],
+    "equippedBoardDesignId": "tangier_classic_board",
+    "diceAdProgress": {},
+    "boardAdProgress": {},
+    "diceChallengeStats": {
+      "dailyDate": "2026-11-21",
+      "dailyPlayed": 0,
+      "dailyWon": 0,
+      "weeklyKey": "2026-W47",
+      "weeklyPlayed": 0,
+      "weeklyWon": 0
+    },
+    "unlockedPawnSkins": [
+      "tangier_jewel_crowns"
+    ],
+    "equippedPawnSkinId": "tangier_jewel_crowns",
+    "pawnAdProgress": {}
+  },
+  "pawn_verify_1795126984153": {
+    "id": "pawn_verify_1795126984153",
+    "name": "سفيان الزيرو",
+    "avatar": "👑",
+    "isFacebookAuth": false,
+    "createdAt": 1795126984156,
+    "lastLogin": 1795126984189,
+    "coins": 4000,
+    "gems": 25000,
+    "level": 15,
+    "xp": 24,
+    "unlockedDiceSkins": [
+      "classic_ebony_gold"
+    ],
+    "equippedDiceSkinId": "classic_ebony_gold",
+    "tempDiceSkinId": null,
+    "unlockedBoardDesigns": [
+      "tangier_classic_board"
+    ],
+    "equippedBoardDesignId": "tangier_classic_board",
+    "diceAdProgress": {},
+    "boardAdProgress": {},
+    "unlockedPawnSkins": [
+      "tangier_jewel_crowns",
+      "zellige_octagram_pawns"
+    ],
+    "equippedPawnSkinId": "tangier_jewel_crowns",
+    "pawnAdProgress": {
+      "shield_chamali_pawns": 1
+    },
+    "diceChallengeStats": {
+      "dailyDate": "2026-11-21",
+      "dailyPlayed": 0,
+      "dailyWon": 0,
+      "weeklyKey": "2026-W47",
+      "weeklyPlayed": 0,
+      "weeklyWon": 0
+    }
+  },
+  "smoke_pawn_check": {
+    "id": "smoke_pawn_check",
+    "name": "سفيان الزيرو",
+    "avatar": "👑",
+    "isFacebookAuth": false,
+    "createdAt": 1795128951055,
+    "lastLogin": 1795128951055,
+    "coins": 5200,
+    "gems": 25000,
+    "level": 15,
+    "xp": 24,
+    "unlockedDiceSkins": [
+      "classic_ebony_gold"
+    ],
+    "equippedDiceSkinId": "classic_ebony_gold",
+    "tempDiceSkinId": null,
+    "unlockedBoardDesigns": [
+      "tangier_classic_board"
+    ],
+    "equippedBoardDesignId": "tangier_classic_board",
+    "diceAdProgress": {},
+    "boardAdProgress": {},
+    "unlockedPawnSkins": [
+      "tangier_jewel_crowns"
+    ],
+    "equippedPawnSkinId": "tangier_jewel_crowns",
+    "pawnAdProgress": {},
+    "diceChallengeStats": {
+      "dailyDate": "2026-11-21",
+      "dailyPlayed": 0,
+      "dailyWon": 0,
+      "weeklyKey": "2026-W47",
+      "weeklyPlayed": 0,
+      "weeklyWon": 0
+    }
+  },
+  "mp-1795276865961-5vivbq": {
+    "id": "mp-1795276865961-5vivbq",
+    "name": "سفيان الزيرو",
+    "avatar": "👑",
+    "isFacebookAuth": false,
+    "createdAt": 1795277331269,
+    "lastLogin": 1795277331269,
+    "coins": 5200,
+    "gems": 25000,
+    "level": 15,
+    "xp": 24,
+    "unlockedDiceSkins": [
+      "classic_ebony_gold"
+    ],
+    "equippedDiceSkinId": "classic_ebony_gold",
+    "tempDiceSkinId": null,
+    "unlockedBoardDesigns": [
+      "tangier_classic_board"
+    ],
+    "equippedBoardDesignId": "tangier_classic_board",
+    "diceAdProgress": {},
+    "boardAdProgress": {},
+    "unlockedPawnSkins": [
+      "tangier_jewel_crowns"
+    ],
+    "equippedPawnSkinId": "tangier_jewel_crowns",
+    "pawnAdProgress": {},
+    "diceChallengeStats": {
+      "dailyDate": "2026-11-21",
+      "dailyPlayed": 0,
+      "dailyWon": 0,
+      "weeklyKey": "2026-W47",
+      "weeklyPlayed": 0,
+      "weeklyWon": 0
+    }
+  },
+  "verify_diverse_apk": {
+    "id": "verify_diverse_apk",
+    "name": "سفيان الزيرو",
+    "avatar": "👑",
+    "isFacebookAuth": false,
+    "createdAt": 1795278026090,
+    "lastLogin": 1795278026090,
+    "coins": 5200,
+    "gems": 25000,
+    "level": 15,
+    "xp": 24,
+    "unlockedDiceSkins": [
+      "classic_ebony_gold"
+    ],
+    "equippedDiceSkinId": "classic_ebony_gold",
+    "tempDiceSkinId": null
+  }
+}

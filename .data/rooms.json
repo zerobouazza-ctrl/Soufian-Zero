@@ -1,0 +1,825 @@
+{
+  "3J3CL": {
+    "roomCode": "3J3CL",
+    "mode": 2,
+    "gameModeType": "1v1_classic",
+    "teamAssignments": {
+      "blue": 1,
+      "yellow": 1,
+      "red": 2,
+      "green": 2
+    },
+    "status": "WAITING",
+    "rules": {
+      "exitRollRequired": 5,
+      "allowedExitRolls": [
+        5
+      ],
+      "firstExitReleasesTwo": true,
+      "releasePawnsCount": 1,
+      "extraTurnOnSix": true,
+      "allOutSixMovesTwelve": true,
+      "threeSixesPenalty": true,
+      "captureBonusSteps": 20,
+      "goalBonusSteps": 10,
+      "safeSquaresEnabled": true,
+      "mandatoryCapture": true,
+      "penalizeMissedCapture": true,
+      "mustBreakBlockOnSix": false,
+      "allowStartSquareTeamCaptureOnFive": true,
+      "requireCaptureBeforeGoalBonus": false,
+      "turnDurationSeconds": 30,
+      "timeoutBehavior": "pass",
+      "boardTheme": "reference",
+      "twoPlayerPairing": "diagonal"
+    },
+    "players": [
+      {
+        "playerId": "test-player-sufficient-1794869388848",
+        "socketId": "",
+        "name": "سفيان طنجة",
+        "assignedColors": [
+          "blue",
+          "yellow"
+        ],
+        "connected": true,
+        "isHost": true,
+        "isReady": true,
+        "capturesCount": 0,
+        "avatar": "👑",
+        "equippedDiceSkinId": "classic_ebony_gold",
+        "tempDiceSkinId": null
+      }
+    ],
+    "currentTurnIndex": 3,
+    "stateSeq": 1,
+    "diceRoll": null,
+    "isRolling": false,
+    "consecutiveSixes": 0,
+    "lastMovedPawn": null,
+    "pendingBonus": 0,
+    "pawns": {
+      "blue": [
+        -1,
+        -1,
+        -1,
+        -1
+      ],
+      "yellow": [
+        -1,
+        -1,
+        -1,
+        -1
+      ],
+      "red": [
+        -1,
+        -1,
+        -1,
+        -1
+      ],
+      "green": [
+        -1,
+        -1,
+        -1,
+        -1
+      ]
+    },
+    "hasCapturedAtLeastOnce": {
+      "yellow": false,
+      "blue": false,
+      "red": false,
+      "green": false
+    },
+    "winnerPlayerId": null,
+    "winnerName": null,
+    "winnerColors": [],
+    "placements": [],
+    "firstPlacePlayerId": null,
+    "secondPlacePlayerId": null,
+    "lastAnnouncementDarija": "مرحبا بكم فـ طابلة 1 ضد 1! كل لاعب كيتحكم فـ 8 بيادق (4 أزرق + 4 أصفر ضد 4 أحمر + 4 أخضر).",
+    "lastAnnouncementMSA": "مرحباً بكم في طاولة 1 ضد 1! يتحكم كل لاعب في 8 بيادق مقسمة على لونين (4 أزرق + 4 أصفر ضد 4 أحمر + 4 أخضر).",
+    "history": [],
+    "turnStartTime": null,
+    "turnDurationSeconds": 30,
+    "matchDurationSeconds": 600,
+    "matchStartedAt": null,
+    "matchEndsAt": null,
+    "isDraw": false,
+    "hasUsedOpeningFive": {
+      "yellow": false,
+      "blue": false,
+      "red": false,
+      "green": false
+    },
+    "openingFiveUsed": {
+      "yellow": false,
+      "blue": false,
+      "red": false,
+      "green": false
+    },
+    "hasReleasedPawnAtLeastOnce": {
+      "yellow": false,
+      "blue": false,
+      "red": false,
+      "green": false
+    },
+    "extraRollPendingAfterBonus": false,
+    "tableTier": "silver",
+    "stakeCurrency": "coins",
+    "stakeAmount": 5000,
+    "entryFee": 5000,
+    "stakePot": 5000,
+    "stakePaidByPlayerIds": [
+      "test-player-sufficient-1794869388848"
+    ],
+    "stakeContributions": {
+      "test-player-sufficient-1794869388848": 5000
+    },
+    "stakeSettled": false,
+    "stakeSettlementSummary": null,
+    "gameVariant": "classic"
+  },
+  "X9PXT": {
+    "roomCode": "X9PXT",
+    "mode": 4,
+    "gameModeType": "4p_ffa",
+    "status": "WAITING",
+    "rules": {
+      "exitRollRequired": 5,
+      "allowedExitRolls": [
+        5
+      ],
+      "firstExitReleasesTwo": true,
+      "releasePawnsCount": 1,
+      "extraTurnOnSix": true,
+      "allOutSixMovesTwelve": true,
+      "threeSixesPenalty": true,
+      "captureBonusSteps": 20,
+      "goalBonusSteps": 10,
+      "safeSquaresEnabled": true,
+      "mandatoryCapture": true,
+      "penalizeMissedCapture": true,
+      "mustBreakBlockOnSix": false,
+      "allowStartSquareTeamCaptureOnFive": true,
+      "requireCaptureBeforeGoalBonus": false,
+      "turnDurationSeconds": 30,
+      "timeoutBehavior": "pass",
+      "boardTheme": "reference",
+      "twoPlayerPairing": "diagonal"
+    },
+    "players": [
+      {
+        "playerId": "test-player-idempotent-1794869388876",
+        "socketId": "",
+        "name": "سفيان الفايز",
+        "assignedColors": [
+          "yellow"
+        ],
+        "connected": true,
+        "isHost": true,
+        "isReady": true,
+        "capturesCount": 0,
+        "avatar": "👑",
+        "equippedDiceSkinId": "classic_ebony_gold",
+        "tempDiceSkinId": null
+      }
+    ],
+    "currentTurnIndex": 3,
+    "stateSeq": 1,
+    "diceRoll": null,
+    "isRolling": false,
+    "consecutiveSixes": 0,
+    "lastMovedPawn": null,
+    "pendingBonus": 0,
+    "pawns": {
+      "yellow": [
+        -1,
+        -1,
+        -1,
+        -1
+      ],
+      "blue": [
+        -1,
+        -1,
+        -1,
+        -1
+      ],
+      "red": [
+        -1,
+        -1,
+        -1,
+        -1
+      ],
+      "green": [
+        -1,
+        -1,
+        -1,
+        -1
+      ]
+    },
+    "hasCapturedAtLeastOnce": {
+      "yellow": false,
+      "blue": false,
+      "red": false,
+      "green": false
+    },
+    "winnerPlayerId": null,
+    "winnerName": null,
+    "winnerColors": [],
+    "placements": [],
+    "firstPlacePlayerId": null,
+    "secondPlacePlayerId": null,
+    "lastAnnouncementDarija": "مرحبا بيكم فـ البرشي المغربي الأصيل! نتسناو اللعابة يدخلو.",
+    "lastAnnouncementMSA": "مرحباً بكم في البرشي المغربي الأصيل! بانتظار انضمام اللاعبين.",
+    "history": [],
+    "turnStartTime": null,
+    "turnDurationSeconds": 30,
+    "matchDurationSeconds": null,
+    "matchStartedAt": null,
+    "matchEndsAt": null,
+    "isDraw": false,
+    "hasUsedOpeningFive": {
+      "yellow": false,
+      "blue": false,
+      "red": false,
+      "green": false
+    },
+    "openingFiveUsed": {
+      "yellow": false,
+      "blue": false,
+      "red": false,
+      "green": false
+    },
+    "hasReleasedPawnAtLeastOnce": {
+      "yellow": false,
+      "blue": false,
+      "red": false,
+      "green": false
+    },
+    "extraRollPendingAfterBonus": false,
+    "tableTier": "bronze",
+    "stakeCurrency": "coins",
+    "stakeAmount": 2000,
+    "entryFee": 2000,
+    "stakePot": 2000,
+    "stakePaidByPlayerIds": [
+      "test-player-idempotent-1794869388876"
+    ],
+    "stakeContributions": {
+      "test-player-idempotent-1794869388876": 2000
+    },
+    "stakeSettled": false,
+    "stakeSettlementSummary": null,
+    "gameVariant": "classic"
+  },
+  "FULL99": {
+    "roomCode": "FULL99",
+    "mode": 2,
+    "gameModeType": "4p_ffa",
+    "status": "WAITING",
+    "rules": {
+      "exitRollRequired": 5,
+      "allowedExitRolls": [
+        5
+      ],
+      "firstExitReleasesTwo": true,
+      "releasePawnsCount": 1,
+      "extraTurnOnSix": true,
+      "allOutSixMovesTwelve": true,
+      "threeSixesPenalty": true,
+      "captureBonusSteps": 20,
+      "goalBonusSteps": 10,
+      "safeSquaresEnabled": true,
+      "mandatoryCapture": true,
+      "penalizeMissedCapture": true,
+      "mustBreakBlockOnSix": false,
+      "allowStartSquareTeamCaptureOnFive": true,
+      "requireCaptureBeforeGoalBonus": false,
+      "turnDurationSeconds": 30,
+      "timeoutBehavior": "pass",
+      "boardTheme": "reference",
+      "twoPlayerPairing": "diagonal"
+    },
+    "players": [
+      {
+        "playerId": "p1",
+        "socketId": "s1",
+        "name": "Player 1",
+        "assignedColors": [
+          "yellow",
+          "red"
+        ],
+        "connected": true,
+        "isHost": true,
+        "isReady": true,
+        "capturesCount": 0
+      },
+      {
+        "playerId": "p2",
+        "socketId": "s2",
+        "name": "Player 2",
+        "assignedColors": [
+          "red",
+          "blue"
+        ],
+        "connected": true,
+        "isHost": false,
+        "capturesCount": 0
+      }
+    ],
+    "currentTurnIndex": 3,
+    "stateSeq": 1,
+    "diceRoll": null,
+    "isRolling": false,
+    "consecutiveSixes": 0,
+    "lastMovedPawn": null,
+    "pendingBonus": 0,
+    "pawns": {
+      "yellow": [
+        -1,
+        -1,
+        -1,
+        -1
+      ],
+      "blue": [
+        -1,
+        -1,
+        -1,
+        -1
+      ],
+      "red": [
+        -1,
+        -1,
+        -1,
+        -1
+      ],
+      "green": [
+        -1,
+        -1,
+        -1,
+        -1
+      ]
+    },
+    "hasCapturedAtLeastOnce": {
+      "yellow": false,
+      "blue": false,
+      "red": false,
+      "green": false
+    },
+    "winnerPlayerId": null,
+    "winnerName": null,
+    "winnerColors": [],
+    "placements": [],
+    "firstPlacePlayerId": null,
+    "secondPlacePlayerId": null,
+    "lastAnnouncementDarija": "مرحبا بيكم فـ البرشي المغربي الأصيل! نتسناو اللعابة يدخلو.",
+    "lastAnnouncementMSA": "مرحباً بكم في البرشي المغربي الأصيل! بانتظار انضمام اللاعبين.",
+    "history": [],
+    "turnStartTime": null,
+    "turnDurationSeconds": 30,
+    "matchDurationSeconds": null,
+    "matchStartedAt": null,
+    "matchEndsAt": null,
+    "isDraw": false,
+    "hasUsedOpeningFive": {
+      "yellow": false,
+      "blue": false,
+      "red": false,
+      "green": false
+    },
+    "openingFiveUsed": {
+      "yellow": false,
+      "blue": false,
+      "red": false,
+      "green": false
+    },
+    "hasReleasedPawnAtLeastOnce": {
+      "yellow": false,
+      "blue": false,
+      "red": false,
+      "green": false
+    },
+    "extraRollPendingAfterBonus": false
+  },
+  "5L5LE": {
+    "roomCode": "5L5LE",
+    "mode": 2,
+    "gameModeType": "1v1_classic",
+    "teamAssignments": {
+      "blue": 1,
+      "yellow": 1,
+      "red": 2,
+      "green": 2
+    },
+    "status": "WAITING",
+    "rules": {
+      "exitRollRequired": 5,
+      "allowedExitRolls": [
+        5
+      ],
+      "firstExitReleasesTwo": true,
+      "releasePawnsCount": 1,
+      "extraTurnOnSix": true,
+      "allOutSixMovesTwelve": true,
+      "threeSixesPenalty": true,
+      "captureBonusSteps": 20,
+      "goalBonusSteps": 10,
+      "safeSquaresEnabled": true,
+      "mandatoryCapture": true,
+      "penalizeMissedCapture": true,
+      "mustBreakBlockOnSix": false,
+      "allowStartSquareTeamCaptureOnFive": true,
+      "requireCaptureBeforeGoalBonus": false,
+      "turnDurationSeconds": 30,
+      "timeoutBehavior": "pass",
+      "boardTheme": "reference",
+      "twoPlayerPairing": "diagonal"
+    },
+    "players": [
+      {
+        "playerId": "p-mode-2-1794869388879",
+        "socketId": "",
+        "name": "سفيان الزيرو",
+        "assignedColors": [
+          "blue",
+          "yellow"
+        ],
+        "connected": true,
+        "isHost": true,
+        "isReady": true,
+        "capturesCount": 0,
+        "avatar": "👑",
+        "equippedDiceSkinId": "classic_ebony_gold",
+        "tempDiceSkinId": null
+      }
+    ],
+    "currentTurnIndex": 3,
+    "stateSeq": 1,
+    "diceRoll": null,
+    "isRolling": false,
+    "consecutiveSixes": 0,
+    "lastMovedPawn": null,
+    "pendingBonus": 0,
+    "pawns": {
+      "blue": [
+        -1,
+        -1,
+        -1,
+        -1
+      ],
+      "yellow": [
+        -1,
+        -1,
+        -1,
+        -1
+      ],
+      "red": [
+        -1,
+        -1,
+        -1,
+        -1
+      ],
+      "green": [
+        -1,
+        -1,
+        -1,
+        -1
+      ]
+    },
+    "hasCapturedAtLeastOnce": {
+      "yellow": false,
+      "blue": false,
+      "red": false,
+      "green": false
+    },
+    "winnerPlayerId": null,
+    "winnerName": null,
+    "winnerColors": [],
+    "placements": [],
+    "firstPlacePlayerId": null,
+    "secondPlacePlayerId": null,
+    "lastAnnouncementDarija": "مرحبا بكم فـ طابلة 1 ضد 1! كل لاعب كيتحكم فـ 8 بيادق (4 أزرق + 4 أصفر ضد 4 أحمر + 4 أخضر).",
+    "lastAnnouncementMSA": "مرحباً بكم في طاولة 1 ضد 1! يتحكم كل لاعب في 8 بيادق مقسمة على لونين (4 أزرق + 4 أصفر ضد 4 أحمر + 4 أخضر).",
+    "history": [],
+    "turnStartTime": null,
+    "turnDurationSeconds": 30,
+    "matchDurationSeconds": 600,
+    "matchStartedAt": null,
+    "matchEndsAt": null,
+    "isDraw": false,
+    "hasUsedOpeningFive": {
+      "yellow": false,
+      "blue": false,
+      "red": false,
+      "green": false
+    },
+    "openingFiveUsed": {
+      "yellow": false,
+      "blue": false,
+      "red": false,
+      "green": false
+    },
+    "hasReleasedPawnAtLeastOnce": {
+      "yellow": false,
+      "blue": false,
+      "red": false,
+      "green": false
+    },
+    "extraRollPendingAfterBonus": false,
+    "tableTier": "beginner",
+    "stakeCurrency": "coins",
+    "stakeAmount": 500,
+    "entryFee": 500,
+    "stakePot": 500,
+    "stakePaidByPlayerIds": [
+      "p-mode-2-1794869388879"
+    ],
+    "stakeContributions": {
+      "p-mode-2-1794869388879": 500
+    },
+    "stakeSettled": false,
+    "stakeSettlementSummary": null,
+    "gameVariant": "classic"
+  },
+  "RLN6A": {
+    "roomCode": "RLN6A",
+    "mode": 3,
+    "gameModeType": "3p_guard",
+    "guardColor": "blue",
+    "guardCapturesCount": 0,
+    "status": "WAITING",
+    "rules": {
+      "exitRollRequired": 5,
+      "allowedExitRolls": [
+        5
+      ],
+      "firstExitReleasesTwo": true,
+      "releasePawnsCount": 1,
+      "extraTurnOnSix": true,
+      "allOutSixMovesTwelve": true,
+      "threeSixesPenalty": true,
+      "captureBonusSteps": 20,
+      "goalBonusSteps": 10,
+      "safeSquaresEnabled": true,
+      "mandatoryCapture": true,
+      "penalizeMissedCapture": true,
+      "mustBreakBlockOnSix": false,
+      "allowStartSquareTeamCaptureOnFive": true,
+      "requireCaptureBeforeGoalBonus": false,
+      "turnDurationSeconds": 30,
+      "timeoutBehavior": "pass",
+      "boardTheme": "reference",
+      "twoPlayerPairing": "diagonal"
+    },
+    "players": [
+      {
+        "playerId": "p-mode-3-1794869388881",
+        "socketId": "",
+        "name": "سفيان الزيرو",
+        "assignedColors": [
+          "yellow"
+        ],
+        "connected": true,
+        "isHost": true,
+        "isReady": true,
+        "capturesCount": 0,
+        "avatar": "👑",
+        "equippedDiceSkinId": "classic_ebony_gold",
+        "tempDiceSkinId": null
+      },
+      {
+        "playerId": "guard-bot",
+        "socketId": "guard-bot",
+        "name": "العساس (L3ASSAS)",
+        "assignedColors": [
+          "blue"
+        ],
+        "connected": true,
+        "isHost": false,
+        "isBot": true,
+        "isReady": true,
+        "capturesCount": 0
+      }
+    ],
+    "currentTurnIndex": 3,
+    "stateSeq": 1,
+    "diceRoll": null,
+    "isRolling": false,
+    "consecutiveSixes": 0,
+    "lastMovedPawn": null,
+    "pendingBonus": 0,
+    "pawns": {
+      "yellow": [
+        -1,
+        -1,
+        -1,
+        -1
+      ],
+      "blue": [
+        12,
+        29,
+        46,
+        63
+      ],
+      "red": [
+        -1,
+        -1,
+        -1,
+        -1
+      ],
+      "green": [
+        -1,
+        -1,
+        -1,
+        -1
+      ]
+    },
+    "hasCapturedAtLeastOnce": {
+      "yellow": false,
+      "blue": false,
+      "red": false,
+      "green": false
+    },
+    "winnerPlayerId": null,
+    "winnerName": null,
+    "winnerColors": [],
+    "placements": [],
+    "firstPlacePlayerId": null,
+    "secondPlacePlayerId": null,
+    "lastAnnouncementDarija": "مرحبا بكم فـ طابلة العساس (L3ASSAS)! العساس كيحمي خانات الأمان 12، 29، 46، 63.",
+    "lastAnnouncementMSA": "مرحباً بكم في طاولة العساس! العساس يبدأ بحماية مربعات الأمان 12، 29، 46، 63.",
+    "history": [],
+    "turnStartTime": null,
+    "turnDurationSeconds": 30,
+    "matchDurationSeconds": null,
+    "matchStartedAt": null,
+    "matchEndsAt": null,
+    "isDraw": false,
+    "hasUsedOpeningFive": {
+      "yellow": false,
+      "blue": true,
+      "red": false,
+      "green": false
+    },
+    "openingFiveUsed": {
+      "yellow": false,
+      "blue": true,
+      "red": false,
+      "green": false
+    },
+    "hasReleasedPawnAtLeastOnce": {
+      "yellow": false,
+      "blue": true,
+      "red": false,
+      "green": false
+    },
+    "extraRollPendingAfterBonus": false,
+    "tableTier": "beginner",
+    "stakeCurrency": "coins",
+    "stakeAmount": 500,
+    "entryFee": 500,
+    "stakePot": 500,
+    "stakePaidByPlayerIds": [
+      "p-mode-3-1794869388881"
+    ],
+    "stakeContributions": {
+      "p-mode-3-1794869388881": 500
+    },
+    "stakeSettled": false,
+    "stakeSettlementSummary": null,
+    "gameVariant": "classic"
+  },
+  "37CFN": {
+    "roomCode": "37CFN",
+    "mode": 4,
+    "gameModeType": "4p_ffa",
+    "status": "WAITING",
+    "rules": {
+      "exitRollRequired": 5,
+      "allowedExitRolls": [
+        5
+      ],
+      "firstExitReleasesTwo": true,
+      "releasePawnsCount": 1,
+      "extraTurnOnSix": true,
+      "allOutSixMovesTwelve": true,
+      "threeSixesPenalty": true,
+      "captureBonusSteps": 20,
+      "goalBonusSteps": 10,
+      "safeSquaresEnabled": true,
+      "mandatoryCapture": true,
+      "penalizeMissedCapture": true,
+      "mustBreakBlockOnSix": false,
+      "allowStartSquareTeamCaptureOnFive": true,
+      "requireCaptureBeforeGoalBonus": false,
+      "turnDurationSeconds": 30,
+      "timeoutBehavior": "pass",
+      "boardTheme": "reference",
+      "twoPlayerPairing": "diagonal"
+    },
+    "players": [
+      {
+        "playerId": "p-mode-4-1794869388882",
+        "socketId": "",
+        "name": "سفيان الزيرو",
+        "assignedColors": [
+          "yellow"
+        ],
+        "connected": true,
+        "isHost": true,
+        "isReady": true,
+        "capturesCount": 0,
+        "avatar": "👑",
+        "equippedDiceSkinId": "classic_ebony_gold",
+        "tempDiceSkinId": null
+      }
+    ],
+    "currentTurnIndex": 3,
+    "stateSeq": 1,
+    "diceRoll": null,
+    "isRolling": false,
+    "consecutiveSixes": 0,
+    "lastMovedPawn": null,
+    "pendingBonus": 0,
+    "pawns": {
+      "yellow": [
+        -1,
+        -1,
+        -1,
+        -1
+      ],
+      "blue": [
+        -1,
+        -1,
+        -1,
+        -1
+      ],
+      "red": [
+        -1,
+        -1,
+        -1,
+        -1
+      ],
+      "green": [
+        -1,
+        -1,
+        -1,
+        -1
+      ]
+    },
+    "hasCapturedAtLeastOnce": {
+      "yellow": false,
+      "blue": false,
+      "red": false,
+      "green": false
+    },
+    "winnerPlayerId": null,
+    "winnerName": null,
+    "winnerColors": [],
+    "placements": [],
+    "firstPlacePlayerId": null,
+    "secondPlacePlayerId": null,
+    "lastAnnouncementDarija": "مرحبا بيكم فـ البرشي المغربي الأصيل! نتسناو اللعابة يدخلو.",
+    "lastAnnouncementMSA": "مرحباً بكم في البرشي المغربي الأصيل! بانتظار انضمام اللاعبين.",
+    "history": [],
+    "turnStartTime": null,
+    "turnDurationSeconds": 30,
+    "matchDurationSeconds": null,
+    "matchStartedAt": null,
+    "matchEndsAt": null,
+    "isDraw": false,
+    "hasUsedOpeningFive": {
+      "yellow": false,
+      "blue": false,
+      "red": false,
+      "green": false
+    },
+    "openingFiveUsed": {
+      "yellow": false,
+      "blue": false,
+      "red": false,
+      "green": false
+    },
+    "hasReleasedPawnAtLeastOnce": {
+      "yellow": false,
+      "blue": false,
+      "red": false,
+      "green": false
+    },
+    "extraRollPendingAfterBonus": false,
+    "tableTier": "beginner",
+    "stakeCurrency": "coins",
+    "stakeAmount": 500,
+    "entryFee": 500,
+    "stakePot": 500,
+    "stakePaidByPlayerIds": [
+      "p-mode-4-1794869388882"
+    ],
+    "stakeContributions": {
+      "p-mode-4-1794869388882": 500
+    },
+    "stakeSettled": false,
+    "stakeSettlementSummary": null,
+    "gameVariant": "classic"
+  }
+}

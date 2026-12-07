@@ -1,0 +1,2980 @@
+/**
+ * Complete Configurable Moroccan Parchisi Rules Engine
+ * Server-authoritative & shared with client for preview/testing.
+ */
+
+export type PlayerColor = 'yellow' | 'blue' | 'red' | 'green';
+
+export const PLAYER_ORDER: PlayerColor[] = ['yellow', 'red', 'green', 'blue'];
+
+export const SAFE_SQUARES: number[] = [5, 12, 17, 22, 29, 34, 39, 46, 51, 56, 63, 68];
+
+/**
+ * Visual-only board rotation mapping each player's assigned color to the bottom of their screen.
+ * - Blue: Bottom arm (0°)
+ * - Yellow: Right arm -> rotate 270° clockwise to bottom
+ * - Red: Top arm -> rotate 180° to bottom
+ * - Green: Left arm -> rotate 90° clockwise to bottom
+ */
+export const BOARD_ROTATION_BY_COLOR: Record<PlayerColor, number> = {
+  blue: 0,
+  yellow: 270,
+  red: 180,
+  green: 90,
+};
+
+export interface ColorMetadata {
+  id: number;
+  color: PlayerColor;
+  nameDarija: string;
+  nameMSA: string;
+  startCell: number;
+  entryCell: number;
+  homeLaneStart: number; // e.g. 101..107
+  homePitch: number;     // e.g. 108 (Center football field goal)
+  specialFinishBonusCell: number; // Cell 7 of home lane (107, 207, 307, 407) or entry cell
+  hex: string;
+  lightHex: string;
+}
+
+export const COLOR_CONFIG: Record<PlayerColor, ColorMetadata> = {
+  yellow: {
+    id: 0,
+    color: 'yellow',
+    nameDarija: 'الصفر',
+    nameMSA: 'الأصفر',
+    startCell: 5,
+    entryCell: 68,
+    homeLaneStart: 101,
+    homePitch: 108,
+    specialFinishBonusCell: 107,
+    hex: '#EAB308',
+    lightHex: '#FEF08A',
+  },
+  red: {
+    id: 1,
+    color: 'red',
+    nameDarija: 'الحمر',
+    nameMSA: 'الأحمر',
+    startCell: 22,
+    entryCell: 17,
+    homeLaneStart: 301,
+    homePitch: 308,
+    specialFinishBonusCell: 307,
+    hex: '#DC2626',
+    lightHex: '#FECACA',
+  },
+  green: {
+    id: 2,
+    color: 'green',
+    nameDarija: 'الخضر',
+    nameMSA: 'الأخضر',
+    startCell: 39,
+    entryCell: 34,
+    homeLaneStart: 401,
+    homePitch: 408,
+    specialFinishBonusCell: 407,
+    hex: '#15803D',
+    lightHex: '#BBF7D0',
+  },
+  blue: {
+    id: 3,
+    color: 'blue',
+    nameDarija: 'الزرق',
+    nameMSA: 'الأزرق',
+    startCell: 56,
+    entryCell: 51,
+    homeLaneStart: 201,
+    homePitch: 208,
+    specialFinishBonusCell: 207,
+    hex: '#1D4ED8',
+    lightHex: '#BFDBFE',
+  },
+};
+
+export type TwoPlayerPairing = 'diagonal' | 'top_bottom' | 'left_right';
+export type BoardThemeType = 'reference' | 'heritage' | 'classic';
+export type TimeoutBehavior = 'auto_move' | 'pass';
+
+export interface MoroccanRulesConfig {
+  exitRollRequired: number;              // Legacy fallback (default 5)
+  allowedExitRolls: number[];            // Numbers that release a pawn (default [5])
+  firstExitReleasesTwo: boolean;         // Default true (opening roll releases 2 pawns)
+  releasePawnsCount: 1 | 2;              // Default 1 (or 2 if every qualifying roll releases 2)
+  extraTurnOnSix: boolean;               // Default true (rolling 6 gives another turn)
+  allOutSixMovesTwelve: boolean;         // Default true (6 becomes 12 when all 4 pawns are out)
+  threeSixesPenalty: boolean;            // Default true (3rd consecutive 6 returns pawn home)
+  captureBonusSteps: number;             // Default 20 (0, 10, or 20)
+  goalBonusSteps: number;                // Default 10
+  safeSquaresEnabled: boolean;           // Default true
+  mandatoryCapture: boolean;             // Default true
+  penalizeMissedCapture: boolean;        // Default true (Huff / النفخ penalty)
+  mustBreakBlockOnSix: boolean;          // Default true (rolling 6 forces breaking friendly block)
+  allowStartSquareTeamCaptureOnFive: boolean; // Default true (exiting on 5 can capture crowded start)
+  requireCaptureBeforeGoalBonus: boolean;     // Default false
+  turnDurationSeconds: number;           // Default 30 (15, 30, 45, 60)
+  timeoutBehavior: TimeoutBehavior;      // Default 'auto_move' ('auto_move' | 'pass')
+  boardTheme: BoardThemeType;            // Default 'reference' ('reference' | 'heritage' | 'classic')
+  twoPlayerPairing: TwoPlayerPairing;    // How colors are allocated in 2P mode
+}
+
+export const DEFAULT_MOROCCAN_RULES: MoroccanRulesConfig = {
+  exitRollRequired: 5,
+  allowedExitRolls: [5],
+  firstExitReleasesTwo: true,
+  releasePawnsCount: 1,
+  extraTurnOnSix: true,
+  allOutSixMovesTwelve: true,
+  threeSixesPenalty: true,
+  captureBonusSteps: 20,
+  goalBonusSteps: 10,
+  safeSquaresEnabled: true,
+  mandatoryCapture: true,
+  penalizeMissedCapture: true,
+  mustBreakBlockOnSix: true,
+  allowStartSquareTeamCaptureOnFive: true,
+  requireCaptureBeforeGoalBonus: false,
+  turnDurationSeconds: 30,
+  timeoutBehavior: 'pass',
+  boardTheme: 'reference',
+  twoPlayerPairing: 'diagonal',
+};
+
+export function isExitRoll(rules: MoroccanRulesConfig, roll: number): boolean {
+  // Tangier Rule: Pawns can leave the starting base ONLY when the dice shows 5!
+  // 6 is strictly for movement and extra-roll rules, NEVER for pawn release.
+  const n = Number(roll);
+  return n === 5;
+}
+
+export function isQualifyingPawnReleaseRoll(rules: MoroccanRulesConfig, steps: number): boolean {
+  // Release is strictly permitted only on a roll of 5
+  const n = Number(steps);
+  return n === 5;
+}
+
+export interface PlayerSlot {
+  playerId: string; // Persistent guest/session token
+  socketId: string;
+  name: string;
+  avatar?: string;
+  assignedColors: PlayerColor[];
+  connected: boolean;
+  isHost: boolean;
+  isBot?: boolean;
+  isReady?: boolean;
+  capturesCount: number;
+}
+
+export interface LegalMove {
+  color: PlayerColor;
+  pawnIndex: number;
+  from: number;
+  to: number;
+  stepsUsed: number;
+  isExitMove: boolean;
+  isCaptureMove: boolean;
+  capturedTarget?: { color: PlayerColor; pawnIndex: number; isTeammate: boolean };
+  isGoalEntry: boolean;
+  breaksBlock: boolean;
+  pawnName?: string;
+}
+
+export interface MoveHistoryEntry {
+  id: string;
+  timestamp: number;
+  color: PlayerColor;
+  playerName: string;
+  textDarija: string;
+  textMSA: string;
+  type: 'roll' | 'move' | 'capture' | 'goal' | 'penalty' | 'win';
+}
+
+export interface FinishingPlacement {
+  playerId: string;
+  name: string;
+  rank: 1 | 2;
+  color: PlayerColor;
+  avatar?: string;
+  finishedAt: number;
+}
+
+export type GameModeType = '1v1_classic' | '2v2_team' | '3p_guard' | '4p_ffa';
+
+export interface GameRoomState {
+  roomCode: string;
+  mode: 2 | 3 | 4;
+  gameModeType?: GameModeType;
+  tableTier?: string;
+  entryFee?: number;
+  gameVariant?: string;
+  guardColor?: PlayerColor;
+  guardCapturesCount?: number;
+  teamAssignments?: Record<PlayerColor, 1 | 2>;
+  status: 'WAITING' | 'PLAYING' | 'FINISHED';
+  rules: MoroccanRulesConfig;
+  players: PlayerSlot[];
+  currentTurnIndex: number; // Index into PLAYER_ORDER (0..3)
+  diceRoll: number | null;
+  isRolling: boolean;
+  consecutiveSixes: number;
+  lastMovedPawn: { color: PlayerColor; pawnIndex: number } | null;
+  pendingBonus: number; // 20 for capture, 10 for goal/Ashour
+  pawns: Record<PlayerColor, number[]>; // -1 = Nest, 1..68 = Track, 101..107 = Lane, 108 = Goal (4 or 8 pawns)
+  pawnNames?: Record<string, string>; // Optional custom pawn names, e.g. "blue-0": "Raned"
+  hasCapturedAtLeastOnce: Record<PlayerColor, boolean>;
+  winnerPlayerId: string | null;
+  winnerName: string | null;
+  winnerColors: PlayerColor[];
+  placements: FinishingPlacement[];
+  firstPlacePlayerId: string | null;
+  secondPlacePlayerId: string | null;
+  lastAnnouncementDarija: string;
+  lastAnnouncementMSA: string;
+  history: MoveHistoryEntry[];
+  turnStartTime: number | null;
+  turnDurationSeconds: number;
+  hasUsedOpeningFive: Record<PlayerColor, boolean>;
+  openingFiveUsed: Record<PlayerColor, boolean>;
+  hasReleasedPawnAtLeastOnce: Record<PlayerColor, boolean>;
+  extraRollPendingAfterBonus?: boolean;
+  currentLegalMoves?: LegalMove[];
+  matchDurationSeconds?: number | null; // null or 0 = No time limit, otherwise duration in seconds (300, 600, 900, 1200, 1800, or custom)
+  matchStartedAt?: number | null;
+  matchEndsAt?: number | null;
+  serverTimestamp?: number;
+  isDraw?: boolean;
+  winReason?: 'goal' | 'time_expired' | 'time_expired_draw';
+  matchTimeResultBreakdown?: MatchTimeScoreBreakdown[];
+  stateSeq: number;
+}
+
+export interface MatchTimeScoreBreakdown {
+  playerId: string;
+  name: string;
+  colors: PlayerColor[];
+  goalsCount: number;
+  capturesCount: number;
+  capturePoints: number;
+  progressSteps: number;
+  totalScore: number;
+}
+
+export function getAllocatedColorsForTwoPlayers(pairing: TwoPlayerPairing): [PlayerColor[], PlayerColor[]] {
+  if (pairing === 'top_bottom') {
+    return [['red', 'blue'], ['yellow', 'green']];
+  }
+  if (pairing === 'left_right') {
+    return [['green', 'yellow'], ['red', 'blue']];
+  }
+  // Default diagonal: Yellow (TR) + Green (BL) vs Red (TL) + Blue (BR)
+  return [['yellow', 'green'], ['red', 'blue']];
+}
+
+/**
+ * Tangier Parchisi rule: Blue must be the first player to play and roll the dice
+ * in every newly initialized match across 2-player, 3-player, and 4-player matches.
+ */
+export function getStartingTurnIndexForMatch(state: GameRoomState): number {
+  const blueIdx = PLAYER_ORDER.indexOf('blue');
+  const bluePlayer = state.players.find((p) => p.assignedColors.includes('blue'));
+  if (bluePlayer && blueIdx !== -1) {
+    return blueIdx;
+  }
+  if (blueIdx !== -1 && (state.mode === 4 || state.players.length === 0)) {
+    return blueIdx;
+  }
+  for (let i = 0; i < PLAYER_ORDER.length; i++) {
+    const c = PLAYER_ORDER[i];
+    if (state.players.some((p) => p.assignedColors.includes(c))) {
+      return i;
+    }
+  }
+  return blueIdx !== -1 ? blueIdx : 0;
+}
+
+export const ONE_VS_ONE_TEAM_1_COLORS: PlayerColor[] = ['blue', 'yellow'];
+export const ONE_VS_ONE_TEAM_2_COLORS: PlayerColor[] = ['red', 'green'];
+
+export function createInitialGameState(
+  roomCode: string,
+  hostPlayerId: string,
+  hostSocketId: string,
+  hostName: string,
+  mode: 2 | 3 | 4 = 4,
+  customRules?: Partial<MoroccanRulesConfig>,
+  gameModeType?: GameModeType
+): GameRoomState {
+  const rules: MoroccanRulesConfig = { ...DEFAULT_MOROCCAN_RULES, ...customRules };
+  const resolvedTurnDuration = rules.turnDurationSeconds === 15 ? 15 : 30;
+  rules.turnDurationSeconds = resolvedTurnDuration;
+  const blueIdx = PLAYER_ORDER.indexOf('blue');
+  const startingTurnIndex = blueIdx !== -1 ? blueIdx : 0;
+
+  // 1. Mode 1: True 1 VS 1 Mode with 8 Pawns per Player Split Across Two Colors
+  // Player 1 controls 4 blue + 4 yellow pawns (exiting via blue starting square 56)
+  // Player 2 controls 4 red + 4 green pawns (exiting via red starting square 22)
+  if (gameModeType === '1v1_classic') {
+    return {
+      roomCode,
+      mode: 2,
+      gameModeType: '1v1_classic',
+      teamAssignments: {
+        blue: 1,
+        yellow: 1,
+        red: 2,
+        green: 2,
+      },
+      status: 'WAITING',
+      rules,
+      players: [
+        {
+          playerId: hostPlayerId,
+          socketId: hostSocketId,
+          name: hostName || 'اللاعب 1 (الأزرق والأصفر)',
+          assignedColors: ['blue', 'yellow'],
+          connected: true,
+          isHost: true,
+          isReady: true,
+          capturesCount: 0,
+        },
+      ],
+      currentTurnIndex: startingTurnIndex,
+      stateSeq: 1,
+      diceRoll: null,
+      isRolling: false,
+      consecutiveSixes: 0,
+      lastMovedPawn: null,
+      pendingBonus: 0,
+      pawns: {
+        blue: [-1, -1, -1, -1],
+        yellow: [-1, -1, -1, -1],
+        red: [-1, -1, -1, -1],
+        green: [-1, -1, -1, -1],
+      },
+      hasCapturedAtLeastOnce: {
+        yellow: false,
+        blue: false,
+        red: false,
+        green: false,
+      },
+      winnerPlayerId: null,
+      winnerName: null,
+      winnerColors: [],
+      placements: [],
+      firstPlacePlayerId: null,
+      secondPlacePlayerId: null,
+      lastAnnouncementDarija: 'مرحبا بكم فـ طابلة 1 ضد 1! كل لاعب كيتحكم فـ 8 بيادق (4 أزرق + 4 أصفر ضد 4 أحمر + 4 أخضر).',
+      lastAnnouncementMSA: 'مرحباً بكم في طاولة 1 ضد 1! يتحكم كل لاعب في 8 بيادق مقسمة على لونين (4 أزرق + 4 أصفر ضد 4 أحمر + 4 أخضر).',
+      history: [],
+      turnStartTime: null,
+      turnDurationSeconds: resolvedTurnDuration,
+      matchDurationSeconds: 600,
+      matchStartedAt: null,
+      matchEndsAt: null,
+      isDraw: false,
+      hasUsedOpeningFive: { yellow: false, blue: false, red: false, green: false },
+      openingFiveUsed: { yellow: false, blue: false, red: false, green: false },
+      hasReleasedPawnAtLeastOnce: { yellow: false, blue: false, red: false, green: false },
+      extraRollPendingAfterBonus: false,
+    };
+  }
+
+  // 2. Mode 2: 2 VS 2 Team Match (Yellow + Green vs Red + Blue)
+  if (gameModeType === '2v2_team') {
+    return {
+      roomCode,
+      mode: 4,
+      gameModeType: '2v2_team',
+      teamAssignments: {
+        yellow: 1,
+        green: 1,
+        red: 2,
+        blue: 2,
+      },
+      status: 'WAITING',
+      rules,
+      players: [
+        {
+          playerId: hostPlayerId,
+          socketId: hostSocketId,
+          name: hostName || 'اللاعب 1 (فريق 2)',
+          assignedColors: ['blue'],
+          connected: true,
+          isHost: true,
+          isReady: true,
+          capturesCount: 0,
+        },
+      ],
+      currentTurnIndex: startingTurnIndex,
+      stateSeq: 1,
+      diceRoll: null,
+      isRolling: false,
+      consecutiveSixes: 0,
+      lastMovedPawn: null,
+      pendingBonus: 0,
+      pawns: {
+        yellow: [-1, -1, -1, -1],
+        blue: [-1, -1, -1, -1],
+        red: [-1, -1, -1, -1],
+        green: [-1, -1, -1, -1],
+      },
+      hasCapturedAtLeastOnce: {
+        yellow: false,
+        blue: false,
+        red: false,
+        green: false,
+      },
+      winnerPlayerId: null,
+      winnerName: null,
+      winnerColors: [],
+      placements: [],
+      firstPlacePlayerId: null,
+      secondPlacePlayerId: null,
+      lastAnnouncementDarija: 'مرحبا بكم فـ طابلة 2 ضد 2 فرق! التعاون إجباري والنيران الصديقة ملغية.',
+      lastAnnouncementMSA: 'مرحباً بكم في طاولة 2 ضد 2 فرق! تعاون مشترك والنيران الصديقة ملغاة.',
+      history: [],
+      turnStartTime: null,
+      turnDurationSeconds: resolvedTurnDuration,
+      matchDurationSeconds: null,
+      matchStartedAt: null,
+      matchEndsAt: null,
+      isDraw: false,
+      hasUsedOpeningFive: { yellow: false, blue: false, red: false, green: false },
+      openingFiveUsed: { yellow: false, blue: false, red: false, green: false },
+      hasReleasedPawnAtLeastOnce: { yellow: false, blue: false, red: false, green: false },
+      extraRollPendingAfterBonus: false,
+    };
+  }
+
+  // 3. Mode 3: 3 Players + The Guard ("L3ASSAS")
+  if (gameModeType === '3p_guard') {
+    return {
+      roomCode,
+      mode: 3,
+      gameModeType: '3p_guard',
+      guardColor: 'blue',
+      guardCapturesCount: 0,
+      status: 'WAITING',
+      rules,
+      players: [
+        {
+          playerId: hostPlayerId,
+          socketId: hostSocketId,
+          name: hostName || 'اللاعب 1',
+          assignedColors: ['yellow'],
+          connected: true,
+          isHost: true,
+          isReady: true,
+          capturesCount: 0,
+        },
+        {
+          playerId: 'guard-bot',
+          socketId: 'guard-bot',
+          name: 'العساس (L3ASSAS)',
+          assignedColors: ['blue'],
+          connected: true,
+          isHost: false,
+          isBot: true,
+          isReady: true,
+          capturesCount: 0,
+        },
+      ],
+      currentTurnIndex: startingTurnIndex,
+      stateSeq: 1,
+      diceRoll: null,
+      isRolling: false,
+      consecutiveSixes: 0,
+      lastMovedPawn: null,
+      pendingBonus: 0,
+      // Guard starts with 4 protected pawns on safe squares [12, 29, 46, 63]!
+      pawns: {
+        yellow: [-1, -1, -1, -1],
+        blue: [12, 29, 46, 63],
+        red: [-1, -1, -1, -1],
+        green: [-1, -1, -1, -1],
+      },
+      hasCapturedAtLeastOnce: {
+        yellow: false,
+        blue: false,
+        red: false,
+        green: false,
+      },
+      winnerPlayerId: null,
+      winnerName: null,
+      winnerColors: [],
+      placements: [],
+      firstPlacePlayerId: null,
+      secondPlacePlayerId: null,
+      lastAnnouncementDarija: 'مرحبا بكم فـ طابلة العساس (L3ASSAS)! العساس كيحمي خانات الأمان 12، 29، 46، 63.',
+      lastAnnouncementMSA: 'مرحباً بكم في طاولة العساس! العساس يبدأ بحماية مربعات الأمان 12، 29، 46، 63.',
+      history: [],
+      turnStartTime: null,
+      turnDurationSeconds: resolvedTurnDuration,
+      matchDurationSeconds: null,
+      matchStartedAt: null,
+      matchEndsAt: null,
+      isDraw: false,
+      hasUsedOpeningFive: { yellow: false, blue: true, red: false, green: false },
+      openingFiveUsed: { yellow: false, blue: true, red: false, green: false },
+      hasReleasedPawnAtLeastOnce: { yellow: false, blue: true, red: false, green: false },
+      extraRollPendingAfterBonus: false,
+    };
+  }
+
+  // 4. Default / Mode 4: 4-Player Free-For-All
+  const initialColors: PlayerColor[] =
+    mode === 2 ? getAllocatedColorsForTwoPlayers(rules.twoPlayerPairing)[0] : ['yellow'];
+
+  return {
+    roomCode,
+    mode,
+    gameModeType: '4p_ffa',
+    status: 'WAITING',
+    rules,
+    players: [
+      {
+        playerId: hostPlayerId,
+        socketId: hostSocketId,
+        name: hostName || 'اللاعب 1',
+        assignedColors: initialColors,
+        connected: true,
+        isHost: true,
+        isReady: true,
+        capturesCount: 0,
+      },
+    ],
+    currentTurnIndex: startingTurnIndex,
+    stateSeq: 1,
+    diceRoll: null,
+    isRolling: false,
+    consecutiveSixes: 0,
+    lastMovedPawn: null,
+    pendingBonus: 0,
+    pawns: {
+      yellow: [-1, -1, -1, -1],
+      blue: [-1, -1, -1, -1],
+      red: [-1, -1, -1, -1],
+      green: [-1, -1, -1, -1],
+    },
+    hasCapturedAtLeastOnce: {
+      yellow: false,
+      blue: false,
+      red: false,
+      green: false,
+    },
+    winnerPlayerId: null,
+    winnerName: null,
+    winnerColors: [],
+    placements: [],
+    firstPlacePlayerId: null,
+    secondPlacePlayerId: null,
+    lastAnnouncementDarija: 'مرحبا بيكم فـ البرشي المغربي الأصيل! نتسناو اللعابة يدخلو.',
+    lastAnnouncementMSA: 'مرحباً بكم في البرشي المغربي الأصيل! بانتظار انضمام اللاعبين.',
+    history: [],
+    turnStartTime: null,
+    turnDurationSeconds: resolvedTurnDuration,
+    matchDurationSeconds: null,
+    matchStartedAt: null,
+    matchEndsAt: null,
+    isDraw: false,
+    hasUsedOpeningFive: {
+      yellow: false,
+      blue: false,
+      red: false,
+      green: false,
+    },
+    openingFiveUsed: {
+      yellow: false,
+      blue: false,
+      red: false,
+      green: false,
+    },
+    hasReleasedPawnAtLeastOnce: {
+      yellow: false,
+      blue: false,
+      red: false,
+      green: false,
+    },
+    extraRollPendingAfterBonus: false,
+  };
+}
+
+export const ONE_VS_ONE_EXCLUSIVE_MATCH_TIMERS_SECONDS = [10, 15, 30] as const;
+
+export function isOneVsOneEightPawnMode(state: GameRoomState | undefined | null): boolean {
+  return Boolean(state && state.mode === 2 && state.gameModeType === '1v1_classic');
+}
+
+export function isMatchTimerAllowedForMode(
+  stateOrMode: Pick<GameRoomState, 'mode' | 'gameModeType'> | 2 | 3 | 4,
+  durationSeconds: number | null | undefined
+): boolean {
+  if (durationSeconds === null || durationSeconds === undefined || durationSeconds <= 0) {
+    return true;
+  }
+  const is1v1 =
+    typeof stateOrMode === 'number'
+      ? stateOrMode === 2
+      : isOneVsOneEightPawnMode(stateOrMode as GameRoomState);
+  if (
+    (ONE_VS_ONE_EXCLUSIVE_MATCH_TIMERS_SECONDS as readonly number[]).includes(durationSeconds) &&
+    !is1v1
+  ) {
+    return false;
+  }
+  return is1v1;
+}
+
+export function getControlledColorsForTurn(
+  state: GameRoomState,
+  turnColor?: PlayerColor
+): PlayerColor[] {
+  const active = turnColor || getCurrentActiveColor(state);
+  if (isOneVsOneEightPawnMode(state)) {
+    const owner = getOwnerOfColor(state, active);
+    if (owner && owner.assignedColors.length >= 2) {
+      return owner.assignedColors;
+    }
+    if (ONE_VS_ONE_TEAM_1_COLORS.includes(active)) {
+      return [...ONE_VS_ONE_TEAM_1_COLORS];
+    }
+    return [...ONE_VS_ONE_TEAM_2_COLORS];
+  }
+  return [active];
+}
+
+export function isColorControlledByActivePlayer(
+  state: GameRoomState,
+  color: PlayerColor
+): boolean {
+  return getControlledColorsForTurn(state).includes(color);
+}
+
+/**
+ * Returns the effective route color and configuration for a pawn of `color` in `state`.
+ * In true 1v1 mode (`1v1_classic`):
+ * - All 8 Player 1 pawns (4 BLUE + 4 YELLOW) follow the BLUE route:
+ *   start square 56, outer track -> entry 51 -> BLUE finishing lane 201..207 -> BLUE goal 208.
+ *   YELLOW finishing lane (101..108) is never used.
+ * - All 8 Player 2 pawns (4 RED + 4 GREEN) follow the RED route:
+ *   start square 22, outer track -> entry 17 -> RED finishing lane 301..307 -> RED goal 308.
+ *   GREEN finishing lane (401..408) is never used.
+ * In all other modes (including 4-player mode), each color strictly follows its own COLOR_CONFIG[color].
+ */
+export function getEffectiveRouteColor(
+  state: GameRoomState | undefined | null,
+  color: PlayerColor
+): PlayerColor {
+  if (state && isOneVsOneEightPawnMode(state)) {
+    return ONE_VS_ONE_TEAM_1_COLORS.includes(color) ? 'blue' : 'red';
+  }
+  return color;
+}
+
+export function getEffectiveColorConfig(
+  state: GameRoomState | undefined | null,
+  color: PlayerColor
+): ColorMetadata {
+  return COLOR_CONFIG[getEffectiveRouteColor(state, color)];
+}
+
+export function getEffectiveStartCell(state: GameRoomState, color: PlayerColor): number {
+  return getEffectiveColorConfig(state, color).startCell;
+}
+
+export function hasEverReleasedPawn(state: GameRoomState, color: PlayerColor): boolean {
+  const colorsToCheck = isOneVsOneEightPawnMode(state)
+    ? getControlledColorsForTurn(state, color)
+    : [color];
+  for (const c of colorsToCheck) {
+    if (state.hasReleasedPawnAtLeastOnce?.[c]) return true;
+    if (state.hasUsedOpeningFive?.[c] || state.openingFiveUsed?.[c]) return true;
+    if (countPawnsOutsideNest(state, c) > 0) return true;
+  }
+  return false;
+}
+
+export function getCurrentActiveColor(state: GameRoomState): PlayerColor {
+  return PLAYER_ORDER[state.currentTurnIndex];
+}
+
+/**
+ * Authoritative team-ownership function for 1v1 mode:
+ * - BLUE and YELLOW belong to Player 1 ('player1')
+ * - RED and GREEN belong to Player 2 ('player2')
+ */
+export function getTeamOwnerForColor(color: PlayerColor): 'player1' | 'player2' {
+  if (color === 'blue' || color === 'yellow') {
+    return 'player1';
+  }
+  return 'player2';
+}
+
+export function getOwnerOfColor(state: GameRoomState, color: PlayerColor): PlayerSlot | undefined {
+  const directOwner = state.players.find((p) => p.assignedColors.includes(color));
+  if (directOwner) return directOwner;
+  if (isOneVsOneEightPawnMode(state)) {
+    const teamOwner = getTeamOwnerForColor(color);
+    return state.players.find((p) =>
+      p.assignedColors.some((c) => getTeamOwnerForColor(c) === teamOwner)
+    );
+  }
+  return undefined;
+}
+
+export function areColorsTeammates(state: GameRoomState, c1: PlayerColor, c2: PlayerColor): boolean {
+  if (c1 === c2) return true;
+  if (isOneVsOneEightPawnMode(state)) {
+    return getTeamOwnerForColor(c1) === getTeamOwnerForColor(c2);
+  }
+  if (state.mode === 4 && state.gameModeType !== '2v2_team') {
+    return false;
+  }
+  if (state.gameModeType === '2v2_team') {
+    if (state.teamAssignments) {
+      return state.teamAssignments[c1] === state.teamAssignments[c2];
+    }
+    const team1: PlayerColor[] = ['yellow', 'green'];
+    const team2: PlayerColor[] = ['red', 'blue'];
+    if (team1.includes(c1) && team1.includes(c2)) return true;
+    if (team2.includes(c1) && team2.includes(c2)) return true;
+  }
+  const owner1 = getOwnerOfColor(state, c1);
+  const owner2 = getOwnerOfColor(state, c2);
+  return Boolean(owner1 && owner2 && owner1.playerId === owner2.playerId);
+}
+
+export function areColorsOpponents(state: GameRoomState, c1: PlayerColor, c2: PlayerColor): boolean {
+  return !areColorsTeammates(state, c1, c2);
+}
+
+export function isPawnInNest(pos: number): boolean {
+  return pos === -1;
+}
+
+export function isPawnInGoal(
+  color: PlayerColor,
+  pos: number,
+  state?: GameRoomState | null
+): boolean {
+  return pos === getEffectiveColorConfig(state, color).homePitch;
+}
+
+export function isPawnInHomeLane(
+  color: PlayerColor,
+  pos: number,
+  state?: GameRoomState | null
+): boolean {
+  const start = getEffectiveColorConfig(state, color).homeLaneStart;
+  return pos >= start && pos <= start + 6;
+}
+
+export function isHomeLaneEntryMove(
+  state: GameRoomState | undefined | null,
+  color: PlayerColor,
+  fromPos: number,
+  toPos: number
+): boolean {
+  if (fromPos < 1 || fromPos > 68) return false;
+  return isPawnInHomeLane(color, toPos, state) || isPawnInGoal(color, toPos, state);
+}
+
+export function isPawnProtectedFromThreeSixes(
+  color: PlayerColor,
+  pos: number,
+  state?: GameRoomState | null
+): boolean {
+  if (pos === -1) return true;
+  if (isPawnInHomeLane(color, pos, state) || isPawnInGoal(color, pos, state)) return true;
+  if (SAFE_SQUARES.includes(pos)) return true;
+  return false;
+}
+
+export function hasPawnInForwardPosition(state: GameRoomState, color: PlayerColor): boolean {
+  const cfg = getEffectiveColorConfig(state, color);
+  return state.pawns[color].some(
+    (pos) => isPawnInHomeLane(color, pos, state) || isPawnInGoal(color, pos, state) || pos === cfg.entryCell
+  );
+}
+
+export function getCandidatePawnForThreeSixesPenalty(state: GameRoomState, color: PlayerColor): number {
+  if (state.lastMovedPawn && state.lastMovedPawn.color === color) {
+    const lastPos = state.pawns[color][state.lastMovedPawn.pawnIndex];
+    if (lastPos !== -1 && !isPawnProtectedFromThreeSixes(color, lastPos, state)) {
+      return state.lastMovedPawn.pawnIndex;
+    }
+    // If the last moved pawn is on a safe square (سيگيرو), in the home lane, or in goal,
+    // safe-square rules protect it. It must NOT be returned to base.
+    return -1;
+  }
+
+  return -1;
+}
+
+export function countPawnsOutsideNest(state: GameRoomState, color: PlayerColor): number {
+  // In Moroccan Parchisi, if all 4 pawns have left the nest (on board or in goal), 6 counts as 12
+  return state.pawns[color].filter((pos) => pos !== -1).length;
+}
+
+/**
+ * In Tangier Parchisi, a long six (12 steps) is available when the player has four eligible
+ * pawns of that color outside the base that have not completed their final entry into the home/finish area.
+ * A pawn entering its finishing home lane (الشبكة) still counts as an active/eligible pawn as long
+ * as it has not yet completed its final entry into the home/finish area (cfg.homePitch).
+ * Only after a pawn has fully completed its entry into the final home/finish area (pos === cfg.homePitch)
+ * does it stop counting as an eligible pawn outside the base/home.
+ * Once only three eligible pawns remain because one pawn has fully finished, that color may use only
+ * the short six (6 steps).
+ */
+export function countEligiblePawnsOutsideBase(state: GameRoomState, color: PlayerColor): number {
+  return state.pawns[color].filter(
+    (pos) => pos !== -1 && !isPawnInGoal(color, pos, state)
+  ).length;
+}
+
+/**
+ * Evaluates whether a specific pawn color qualifies for the 12-step LONG SIX (الستطويلة).
+ * Calculated separately for each pawn color (`blue`, `yellow`, `red`, `green`):
+ * - If all 4 eligible pawns of that color are outside home, that color qualifies for the 12-step LONG SIX.
+ * - If that color has only 1, 2, or 3 pawns outside home, its pawns use the 6-step SHORT SIX.
+ * - The other color's pawn count never affects this calculation.
+ */
+export function isColorEligibleForLongSix(state: GameRoomState, color: PlayerColor): boolean {
+  const totalPawns = state.pawns[color]?.length ?? 4;
+  const eligiblePawnsCount = countEligiblePawnsOutsideBase(state, color);
+  return eligiblePawnsCount === totalPawns && totalPawns > 0;
+}
+
+export function isTeamEligibleForLongSix(state: GameRoomState, color: PlayerColor): boolean {
+  return isColorEligibleForLongSix(state, color);
+}
+
+/**
+ * Accurately calculate the exact remaining steps for a pawn to its goal finish.
+ * Returns null if the pawn is in nest (-1) or already in goal.
+ */
+export function getRemainingStepsToFinish(
+  state: GameRoomState,
+  color: PlayerColor,
+  pawnIndex: number
+): number | null {
+  const pos = state.pawns[color][pawnIndex];
+  const cfg = getEffectiveColorConfig(state, color);
+
+  if (pos === -1 || pos === cfg.homePitch) return null;
+
+  if (pos >= cfg.homeLaneStart && pos < cfg.homePitch) {
+    return cfg.homePitch - pos;
+  }
+
+  if (pos >= 1 && pos <= 68) {
+    let stepsToEntry = 0;
+    if (pos <= cfg.entryCell) {
+      stepsToEntry = cfg.entryCell - pos;
+    } else {
+      stepsToEntry = 68 - pos + cfg.entryCell;
+    }
+    // From entryCell, 1 step into homeLaneStart (step 1), then 7 steps to homePitch = 8 steps
+    return stepsToEntry + 8;
+  }
+
+  return null;
+}
+
+/**
+ * Designated home-entry positions where a pawn has exactly 10 steps remaining to reach home pitch (finish):
+ * - yellow: 66 (2 steps to entry 68 + 8 steps in home lane = 10 steps to 108)
+ * - red: 15 (2 steps to entry 17 + 8 steps in home lane = 10 steps to 308)
+ * - green: 32 (2 steps to entry 34 + 8 steps in home lane = 10 steps to 408)
+ * - blue: 49 (2 steps to entry 51 + 8 steps in home lane = 10 steps to 208)
+ */
+export const DESIGNATED_HOME_ENTRY_TEN_STEP_CELLS: Record<PlayerColor, number> = {
+  yellow: 66,
+  red: 15,
+  green: 32,
+  blue: 49,
+};
+
+export function getHomeEntryPositionWithTenSteps(
+  color: PlayerColor,
+  state?: GameRoomState | null
+): number {
+  return DESIGNATED_HOME_ENTRY_TEN_STEP_CELLS[getEffectiveRouteColor(state, color)];
+}
+
+export function getPawnsAtCell(
+  state: GameRoomState,
+  cell: number
+): Array<{ color: PlayerColor; pawnIndex: number }> {
+  const list: Array<{ color: PlayerColor; pawnIndex: number }> = [];
+  for (const color of PLAYER_ORDER) {
+    state.pawns[color].forEach((pos, idx) => {
+      if (pos === cell) {
+        list.push({ color, pawnIndex: idx });
+      }
+    });
+  }
+  return list;
+}
+
+/**
+ * Checks if a cell has a barrier/block (2 pawns on the same cell).
+ * In Moroccan Parchisi, 2 friendly pawns (or 2 pawns on a safe square) form a block.
+ */
+export function isCellBlocked(state: GameRoomState, cell: number): boolean {
+  const occupants = getPawnsAtCell(state, cell);
+  return occupants.length >= 2;
+}
+
+/**
+ * Checks if two friendly pawns of `color` form a block anywhere on the track.
+ */
+export function getFriendlyBlockCells(state: GameRoomState, color: PlayerColor): number[] {
+  const counts = new Map<number, number>();
+  const colorsToCheck = isOneVsOneEightPawnMode(state)
+    ? getControlledColorsForTurn(state, color)
+    : [color];
+  for (const c of colorsToCheck) {
+    for (const pos of state.pawns[c] || []) {
+      if (pos > 0 && pos < 500 && !isPawnInGoal(c, pos, state)) {
+        counts.set(pos, (counts.get(pos) || 0) + 1);
+      }
+    }
+  }
+  const blockedCells: number[] = [];
+  counts.forEach((count, cell) => {
+    if (count >= 2) blockedCells.push(cell);
+  });
+  return blockedCells;
+}
+
+/**
+ * Returns all safe square positions where a blockade (سيگيرو) exists involving `color`.
+ * Under Tangier rules, a safe-square blockade is formed by 2 or more pawns occupying a safe square,
+ * which includes:
+ * - Two same-color pawns stacked together on a safe square.
+ * - A mixed-color blockade where the player's pawn and an opponent's pawn occupy the same safe square.
+ * When rolling 6, the player must open this blockade using their own pawn.
+ */
+export function getSafeSquareBlockadeCellsForColor(state: GameRoomState, color: PlayerColor): number[] {
+  const blockedSafeCells: number[] = [];
+  const colorsToCheck = isOneVsOneEightPawnMode(state)
+    ? getControlledColorsForTurn(state, color)
+    : [color];
+  for (const cell of SAFE_SQUARES) {
+    const occupants = getPawnsAtCell(state, cell);
+    if (occupants.length >= 2 && occupants.some((o) => colorsToCheck.includes(o.color))) {
+      blockedSafeCells.push(cell);
+    }
+  }
+  return blockedSafeCells;
+}
+
+export function getSafeSquareStackedCells(state: GameRoomState, color: PlayerColor): number[] {
+  return getSafeSquareBlockadeCellsForColor(state, color);
+}
+
+/**
+ * Returns all safe square positions where a same-color stacked pair (المشدودين / Mchdoudeen)
+ * of pawns belonging to `color` (or active team in 1v1) currently sits.
+ */
+export function getMchdoudeenSafeSquareCells(state: GameRoomState, color: PlayerColor): number[] {
+  const mchdoudeenCells: number[] = [];
+  const colorsToCheck = isOneVsOneEightPawnMode(state)
+    ? getControlledColorsForTurn(state, color)
+    : [color];
+
+  for (const cell of SAFE_SQUARES) {
+    const occupants = getPawnsAtCell(state, cell);
+    for (const c of colorsToCheck) {
+      const sameColorCount = occupants.filter((o) => o.color === c).length;
+      if (sameColorCount >= 2 && !mchdoudeenCells.includes(cell)) {
+        mchdoudeenCells.push(cell);
+      }
+    }
+  }
+  return mchdoudeenCells;
+}
+
+/**
+ * Gets the designated name of a pawn if assigned, falling back to owner or empty.
+ */
+export function getPawnName(
+  state: GameRoomState | null | undefined,
+  color: PlayerColor,
+  pawnIndex: number
+): string {
+  if (!state) return '';
+  const key1 = `${color}-${pawnIndex}`;
+  const key2 = `${color}:${pawnIndex}`;
+  if (state.pawnNames?.[key1]) return state.pawnNames[key1];
+  if (state.pawnNames?.[key2]) return state.pawnNames[key2];
+  const owner = state.players?.find((p) => p.assignedColors?.includes(color));
+  if (owner?.name) return owner.name;
+  return '';
+}
+
+/**
+ * Checks whether the specified pawn is the named pawn "Raned" (case-insensitive).
+ * Supports explicit pawn naming in state, owner player named Raned, or explicit name parameter.
+ */
+export function isPawnNamedRaned(
+  state: GameRoomState | null | undefined,
+  color: PlayerColor,
+  pawnIndex: number,
+  explicitName?: string
+): boolean {
+  if (explicitName && explicitName.trim().toLowerCase() === 'raned') return true;
+  if (!state) return false;
+  const key1 = `${color}-${pawnIndex}`;
+  const key2 = `${color}:${pawnIndex}`;
+  if (state.pawnNames?.[key1]?.trim().toLowerCase() === 'raned') return true;
+  if (state.pawnNames?.[key2]?.trim().toLowerCase() === 'raned') return true;
+  const owner = state.players?.find((p) => p.assignedColors?.includes(color));
+  if (owner?.name && owner.name.trim().toLowerCase() === 'raned') return true;
+  return false;
+}
+
+/**
+ * Inspects the board for all stacked/blocked pawns on safe squares across all players (both current and opponents).
+ */
+export function getAllSafeSquareStackedBlocks(state: GameRoomState): Array<{
+  color: PlayerColor;
+  cell: number;
+  pawnIndices: number[];
+}> {
+  const blocks: Array<{ color: PlayerColor; cell: number; pawnIndices: number[] }> = [];
+  for (const c of PLAYER_ORDER) {
+    const safeCells = getSafeSquareStackedCells(state, c);
+    for (const cell of safeCells) {
+      const pawnIndices: number[] = [];
+      state.pawns[c].forEach((pos, idx) => {
+        if (pos === cell) pawnIndices.push(idx);
+      });
+      blocks.push({ color: c, cell, pawnIndices });
+    }
+  }
+  return blocks;
+}
+
+/**
+ * Compute step-by-step path from `fromPos` for `steps` steps for `color`.
+ * Returns null if overshooting goal or blocked along intermediate or destination squares.
+ */
+export function traceMovePath(
+  state: GameRoomState,
+  color: PlayerColor,
+  pawnIndex: number,
+  steps: number
+): { destination: number; path: number[] } | null {
+  const currentPos = state.pawns[color][pawnIndex];
+  const cfg = getEffectiveColorConfig(state, color);
+
+  // Case 1: Pawn is in Home Nest (-1)
+  if (currentPos === -1) {
+    if (!isQualifyingPawnReleaseRoll(state.rules, steps)) return null;
+    const startCell = getEffectiveStartCell(state, color);
+    const occupants = getPawnsAtCell(state, startCell);
+
+    // If start cell has < 2 pawns, can always exit
+    if (occupants.length < 2) {
+      return { destination: startCell, path: [startCell] };
+    }
+
+    // If start cell has 2 pawns:
+    // Only if at least one pawn belongs to an opponent (!areColorsTeammates) can the exiting pawn capture it!
+    // Friendly pawns belonging to the same team are NEVER captured.
+    const opponentOccupant = occupants.find((o) => !areColorsTeammates(state, color, o.color));
+    if (opponentOccupant) {
+      return { destination: startCell, path: [startCell] };
+    }
+
+    // If both occupants belong to the same team, the starting square is full (friendly blockade)
+    return null;
+  }
+
+  // Case 2: Pawn is already in Goal
+  if (currentPos === cfg.homePitch) {
+    return null;
+  }
+
+  // Case 3: Pawn is on Track (1..68) or in Home Lane (cfg.homeLaneStart .. cfg.homeLaneStart+6)
+  let pos = currentPos;
+  const path: number[] = [];
+
+  for (let s = 1; s <= steps; s++) {
+    if (pos >= 1 && pos <= 68) {
+      if (pos === cfg.entryCell) {
+        // Step into color-specific home lane cell 1
+        pos = cfg.homeLaneStart;
+      } else {
+        pos = (pos % 68) + 1;
+      }
+    } else if (pos >= cfg.homeLaneStart && pos < cfg.homePitch) {
+      pos = pos + 1;
+    } else {
+      // Overshot goal
+      return null;
+    }
+
+    // Cannot pass through OR land on a blocked cell (2 pawns already on that cell),
+    // EXCEPT the final goal pitch where all 4 pawns gather
+    if (pos !== cfg.homePitch) {
+      if (isCellBlocked(state, pos)) {
+        return null;
+      }
+    }
+
+    path.push(pos);
+  }
+
+  return { destination: pos, path };
+}
+
+/**
+ * Determine if landing on `targetCell` results in a capture.
+ */
+export function evaluateCaptureOnLanding(
+  state: GameRoomState,
+  color: PlayerColor,
+  targetCell: number,
+  isExitMove: boolean
+): { color: PlayerColor; pawnIndex: number; isTeammate: boolean } | undefined {
+  if (targetCell < 1 || targetCell > 68) return undefined;
+
+  const occupants = getPawnsAtCell(state, targetCell);
+  if (occupants.length === 0) return undefined;
+
+  const isOwnStartSquare = targetCell === getEffectiveStartCell(state, color);
+  const isSafe = (state.rules?.safeSquaresEnabled ?? true) && SAFE_SQUARES.includes(targetCell);
+
+  // When exiting home with a 5 onto own start square:
+  if (isExitMove && isOwnStartSquare) {
+    // Only capture an opponent pawn (!areColorsTeammates).
+    // Friendly pawns of the same team (e.g. BLUE + YELLOW or RED + GREEN) must NEVER capture each other!
+    const opponent = occupants.find((o) => !areColorsTeammates(state, color, o.color));
+    if (opponent) {
+      return { ...opponent, isTeammate: false };
+    }
+    return undefined;
+  }
+
+  // On normal safe squares, no capture is possible
+  if (isSafe) {
+    return undefined;
+  }
+
+  // If the active moving color is the Guard (L3ASSAS):
+  // Rule: Guard cannot capture an opponent whose pawns are all still in home!
+  if (state.guardColor && color === state.guardColor) {
+    const target = occupants.find((o) => {
+      if (areColorsTeammates(state, color, o.color)) return false;
+      const countOutside = countPawnsOutsideNest(state, o.color);
+      return countOutside > 0;
+    });
+    if (target) {
+      return { ...target, isTeammate: false };
+    }
+    return undefined;
+  }
+
+  // Normal track square: capture opponent or guard pawn (regular players can capture Guard)
+  const target = occupants.find((o) => !areColorsTeammates(state, color, o.color));
+  if (target) {
+    return { ...target, isTeammate: false };
+  }
+
+  return undefined;
+}
+
+/**
+ * Computes all valid moves for the current active color (or controlled team colors in 1v1_classic) and step count,
+ * WITHOUT filtering out non-captures yet (so we can either filter or apply mandatory capture penalty).
+ */
+export function computeRawLegalMoves(
+  state: GameRoomState,
+  color: PlayerColor,
+  rawSteps: number
+): LegalMove[] {
+  const controlledColors = isOneVsOneEightPawnMode(state)
+    ? getControlledColorsForTurn(state, color)
+    : [color];
+  const anyColorEligibleForLongSix = controlledColors.some((c) => isColorEligibleForLongSix(state, c));
+  const friendlyBlocks = getFriendlyBlockCells(state, color);
+  const isBonusMove = state.pendingBonus > 0;
+  const hasPawnsInNest = controlledColors.some((c) =>
+    (state.pawns[c] || []).some((pos) => pos === -1)
+  );
+  const isQualifyingRelease = !isBonusMove && isQualifyingPawnReleaseRoll(state.rules, rawSteps);
+
+  // 1. Mandatory Pawn Release Priority (Tangier & Moroccan Rule):
+  // ABSOLUTE RULE: When a player rolls a 5 (or any qualifying exit roll) and has pawns still locked in their starting base,
+  // releasing a pawn from the base is strictly mandatory!
+  if (isQualifyingRelease && hasPawnsInNest) {
+    const exitMoves: LegalMove[] = [];
+    for (const c of controlledColors) {
+      const cPawns = state.pawns[c] || [];
+      for (let pawnIndex = 0; pawnIndex < cPawns.length; pawnIndex++) {
+        const fromPos = cPawns[pawnIndex];
+        if (fromPos !== -1) continue;
+
+        const trace = traceMovePath(state, c, pawnIndex, rawSteps);
+        if (trace) {
+          const isExitMove = true;
+          const capturedTarget = evaluateCaptureOnLanding(state, c, trace.destination, isExitMove);
+          exitMoves.push({
+            color: c,
+            pawnIndex,
+            from: -1,
+            to: trace.destination,
+            stepsUsed: rawSteps,
+            isExitMove,
+            isCaptureMove: Boolean(capturedTarget),
+            capturedTarget,
+            isGoalEntry: false,
+            breaksBlock: false,
+          });
+        }
+      }
+    }
+
+    if (exitMoves.length > 0) {
+      // Releasing a locked pawn is strictly mandatory!
+      return exitMoves;
+    }
+  }
+
+  // 1b. Cooperative Teammate Release Support on 5 in 2v2 Mode:
+  // If active player has rolled a 5 and has no locked pawns in their own nest,
+  // but their teammate still has locked pawns in nest, offer cooperative teammate release!
+  if (isQualifyingRelease && !hasPawnsInNest && state.gameModeType === '2v2_team') {
+    const teammateColor: PlayerColor =
+      color === 'yellow' ? 'green' : color === 'green' ? 'yellow' : color === 'red' ? 'blue' : 'red';
+    const teammatePawns = state.pawns[teammateColor] || [];
+    const teammateLockedIdx = teammatePawns.findIndex((pos) => pos === -1);
+    if (teammateLockedIdx !== -1) {
+      const teammateCfg = COLOR_CONFIG[teammateColor];
+      const startCell = teammateCfg.startCell;
+      const occupants = getPawnsAtCell(state, startCell);
+      if (occupants.length < 2) {
+        return [
+          {
+            color: teammateColor,
+            pawnIndex: teammateLockedIdx,
+            from: -1,
+            to: startCell,
+            stepsUsed: rawSteps,
+            isExitMove: true,
+            isCaptureMove: false,
+            isGoalEntry: false,
+            breaksBlock: false,
+          },
+        ];
+      }
+    }
+  }
+
+  // MANDATORY MCHDOUDEEN & SAFE-SQUARE BLOCKADE OPENING ON 6:
+  // Under Tangier Moroccan rules, when a 6 is rolled:
+  // 1. Check whether the player has a same-color pair of stacked pawns on a safe square (المشدودين / Mchdoudeen)
+  //    or a safe-square blockade (سيگيرو).
+  // 2. If legal moves exist to open or move that stack, the game MUST automatically prioritize that move
+  //    and disallow choosing any unrelated pawn.
+  // 3. Support both the 12-step long move (if eligible) and the normal 6-step move (when 12 is blocked,
+  //    or player has pawns in nest, or 6 enters home lane/goal).
+  const isSixRoll = !isBonusMove && (rawSteps === 6 || (rawSteps === 12 && anyColorEligibleForLongSix));
+  if (isSixRoll && (state.rules.mustBreakBlockOnSix ?? true)) {
+    const safeSquareBlocks = getSafeSquareStackedCells(state, color);
+    if (safeSquareBlocks.length > 0) {
+      const stackMovesTwelve: LegalMove[] = [];
+      const stackMovesSix: LegalMove[] = [];
+
+      for (const c of controlledColors) {
+        const cPawns = state.pawns[c] || [];
+        const cCfg = getEffectiveColorConfig(state, c);
+        const canUseTwelveForColor =
+          isColorEligibleForLongSix(state, c) &&
+          Boolean(state.rules.allOutSixMovesTwelve);
+
+        for (let pawnIndex = 0; pawnIndex < cPawns.length; pawnIndex++) {
+          const fromPos = cPawns[pawnIndex];
+          if (!safeSquareBlocks.includes(fromPos) || isPawnInGoal(c, fromPos, state) || fromPos === -1) {
+            continue;
+          }
+
+          // A. 6-step move
+          const trace6 = traceMovePath(state, c, pawnIndex, 6);
+          if (trace6) {
+            const capturedTarget = evaluateCaptureOnLanding(state, c, trace6.destination, false);
+            const isGoalEntry = trace6.destination === cCfg.homePitch;
+            stackMovesSix.push({
+              color: c,
+              pawnIndex,
+              from: fromPos,
+              to: trace6.destination,
+              stepsUsed: 6,
+              isExitMove: false,
+              isCaptureMove: Boolean(capturedTarget),
+              capturedTarget,
+              isGoalEntry,
+              breaksBlock: true,
+              pawnName: getPawnName(state, c, pawnIndex),
+            });
+          }
+
+          // B. 12-step move if eligible
+          if (canUseTwelveForColor && !isPawnInHomeLane(c, fromPos, state)) {
+            const trace12 = traceMovePath(state, c, pawnIndex, 12);
+            if (trace12) {
+              const capturedTarget = evaluateCaptureOnLanding(state, c, trace12.destination, false);
+              const isGoalEntry = trace12.destination === cCfg.homePitch;
+              stackMovesTwelve.push({
+                color: c,
+                pawnIndex,
+                from: fromPos,
+                to: trace12.destination,
+                stepsUsed: 12,
+                isExitMove: false,
+                isCaptureMove: Boolean(capturedTarget),
+                capturedTarget,
+                isGoalEntry,
+                breaksBlock: true,
+                pawnName: getPawnName(state, c, pawnIndex),
+              });
+            }
+          }
+        }
+      }
+
+      const stackMoves: LegalMove[] = [];
+      if (stackMovesTwelve.length > 0) {
+        // Enforce 12-step move when long six is legal
+        stackMoves.push(...stackMovesTwelve);
+        // Also permit 6-step move if it allows entering the home lane / goal
+        for (const sm of stackMovesSix) {
+          const has12ForSamePawn = stackMovesTwelve.some(
+            (tm) => tm.color === sm.color && tm.pawnIndex === sm.pawnIndex
+          );
+          if (!has12ForSamePawn && isHomeLaneEntryMove(state, sm.color, sm.from, sm.to)) {
+            stackMoves.push(sm);
+          }
+        }
+      } else if (stackMovesSix.length > 0) {
+        // If 12 steps is not eligible or is blocked, provide 6-step option
+        stackMoves.push(...stackMovesSix);
+      }
+
+      if (stackMoves.length > 0) {
+        stackMoves.sort((a, b) => {
+          if (a.isCaptureMove && !b.isCaptureMove) return -1;
+          if (!a.isCaptureMove && b.isCaptureMove) return 1;
+          const aHomeEntry = isHomeLaneEntryMove(state, a.color, a.from, a.to) || a.isGoalEntry;
+          const bHomeEntry = isHomeLaneEntryMove(state, b.color, b.from, b.to) || b.isGoalEntry;
+          if (aHomeEntry && !bHomeEntry) return -1;
+          if (!aHomeEntry && bHomeEntry) return 1;
+          if (a.stepsUsed !== b.stepsUsed) return b.stepsUsed - a.stepsUsed;
+          return 0;
+        });
+        return stackMoves;
+      }
+    }
+  }
+
+  // RULE 1: Tangier Rule for 6 — Color-Specific Long Six (12 steps) & Priority:
+  // - Calculate eligible pawns outside home separately for each color (`c`):
+  //   * If all 4 pawns of color `c` are outside home, `c` qualifies for the 12-step LONG SIX.
+  //   * If color `c` has only 1, 2, or 3 pawns outside home, its pawns use the 6-step SHORT SIX.
+  // - Long Six Priority:
+  //   * If one or both controlled colors qualify for the 12-step long move and have at least one legal
+  //     12-step move, prioritize the legal 12-step move(s) over any 6-step short move.
+  //   * If neither controlled color has a legal 12-step move, allow the legal 6-step short move(s).
+  const sixMoves: LegalMove[] = [];
+  const twelveMoves: LegalMove[] = [];
+
+  for (const c of controlledColors) {
+    const cPawns = state.pawns[c] || [];
+    const cCfg = getEffectiveColorConfig(state, c);
+    const canUseTwelveForColor =
+      !isBonusMove &&
+      rawSteps === 6 &&
+      isColorEligibleForLongSix(state, c) &&
+      Boolean(state.rules.allOutSixMovesTwelve);
+
+    for (let pawnIndex = 0; pawnIndex < cPawns.length; pawnIndex++) {
+      const fromPos = cPawns[pawnIndex];
+      if (isPawnInGoal(c, fromPos, state) || fromPos === -1) continue;
+
+      // 1. Standard 6-step (or rawSteps) move for color `c`
+      const traceShort = traceMovePath(state, c, pawnIndex, rawSteps);
+      if (traceShort) {
+        const isExitMove = false;
+        const capturedTarget = evaluateCaptureOnLanding(state, c, traceShort.destination, isExitMove);
+        const isGoalEntry = traceShort.destination === cCfg.homePitch;
+        const breaksBlock = friendlyBlocks.includes(fromPos);
+        sixMoves.push({
+          color: c,
+          pawnIndex,
+          from: fromPos,
+          to: traceShort.destination,
+          stepsUsed: rawSteps,
+          isExitMove,
+          isCaptureMove: Boolean(capturedTarget),
+          capturedTarget,
+          isGoalEntry,
+          breaksBlock,
+          pawnName: getPawnName(state, c, pawnIndex),
+        });
+      }
+
+      // 2. If color `c` has all 4 eligible pawns outside home, evaluate 12-step long move for color `c`
+      if (canUseTwelveForColor && !isPawnInHomeLane(c, fromPos, state)) {
+        const traceLong = traceMovePath(state, c, pawnIndex, 12);
+        if (traceLong) {
+          const isExitMove = false;
+          const capturedTarget = evaluateCaptureOnLanding(state, c, traceLong.destination, isExitMove);
+          const isGoalEntry = traceLong.destination === cCfg.homePitch;
+          const breaksBlock = friendlyBlocks.includes(fromPos);
+          twelveMoves.push({
+            color: c,
+            pawnIndex,
+            from: fromPos,
+            to: traceLong.destination,
+            stepsUsed: 12,
+            isExitMove,
+            isCaptureMove: Boolean(capturedTarget),
+            capturedTarget,
+            isGoalEntry,
+            breaksBlock,
+            pawnName: getPawnName(state, c, pawnIndex),
+          });
+        }
+      }
+    }
+  }
+
+  const moves: LegalMove[] = [];
+  if (twelveMoves.length > 0) {
+    moves.push(...twelveMoves);
+    // Pawns on the outer track transitioning into their own home lane with 6 steps
+    // (where 12 steps would overshoot goal or cannot be used) are also permitted:
+    for (const sm of sixMoves) {
+      if (isHomeLaneEntryMove(state, sm.color, sm.from, sm.to)) {
+        if (!moves.some((m) => m.color === sm.color && m.pawnIndex === sm.pawnIndex && m.to === sm.to)) {
+          moves.push(sm);
+        }
+      }
+    }
+  } else {
+    moves.push(...sixMoves);
+  }
+
+  // Tangier Rule 1: Mandatory Pawn Exit Rule Fallback Check!
+  if (isQualifyingRelease) {
+    const exitMoves = moves.filter((m) => m.isExitMove);
+    if (exitMoves.length > 0) {
+      return exitMoves;
+    }
+  }
+
+  // Ordinary Friendly Blockade Fallback on 6:
+  if (isSixRoll && (state.rules.mustBreakBlockOnSix ?? true) && friendlyBlocks.length > 0) {
+    let blockBreakingMoves = moves.filter((m) => m.breaksBlock);
+    if (blockBreakingMoves.length === 0 && anyColorEligibleForLongSix && sixMoves.length > 0) {
+      blockBreakingMoves = sixMoves.filter((m) => m.breaksBlock);
+    }
+    if (blockBreakingMoves.length > 0) {
+      return blockBreakingMoves;
+    }
+  }
+
+  // Sort moves consistently across 1v1 and 4-player modes:
+  // 1. Capturing moves first
+  // 2. Pawns that can legally enter their own final home lane / goal
+  // 3. Long-six (12-step) moves
+  moves.sort((a, b) => {
+    if (a.isCaptureMove && !b.isCaptureMove) return -1;
+    if (!a.isCaptureMove && b.isCaptureMove) return 1;
+    const aHomeEntry = isHomeLaneEntryMove(state, a.color, a.from, a.to) || a.isGoalEntry;
+    const bHomeEntry = isHomeLaneEntryMove(state, b.color, b.from, b.to) || b.isGoalEntry;
+    if (aHomeEntry && !bHomeEntry) return -1;
+    if (!aHomeEntry && bHomeEntry) return 1;
+    if (a.stepsUsed !== b.stepsUsed) return b.stepsUsed - a.stepsUsed;
+    return 0;
+  });
+
+  return moves;
+}
+
+export function getValidMovesForCurrentState(state: GameRoomState): LegalMove[] {
+  const color = getCurrentActiveColor(state);
+  const steps = state.pendingBonus > 0 ? state.pendingBonus : state.diceRoll;
+  if (!steps) return [];
+
+  const rawMoves = computeRawLegalMoves(state, color, steps);
+  if (rawMoves.length === 0) return [];
+
+  const isBonusMove = state.pendingBonus > 0;
+  const isQualifyingExit = !isBonusMove && isQualifyingPawnReleaseRoll(state.rules, steps);
+
+  // When rolling a qualifying exit roll (such as 6 or 5) and an exit move is available,
+  // mandatory pawn release has strict priority over everything else, including captures and long moves!
+  if (isQualifyingExit) {
+    const exitMoves = rawMoves.filter((m) => m.isExitMove);
+    if (exitMoves.length > 0) {
+      return exitMoves;
+    }
+  }
+
+  // Tangier Mandatory Follow-Up Capture on Bonus (+10 / +20 steps):
+  // When a player has bonus steps (e.g. +10 steps following a capture) and has any pawn that can legally
+  // capture an opponent with those bonus steps, the follow-up capture is strictly mandatory!
+  // The player must capture using that specific eligible pawn and cannot move a non-capturing pawn.
+  if (isBonusMove) {
+    const bonusCaptures = rawMoves.filter((m) => m.isCaptureMove);
+    if (bonusCaptures.length > 0) {
+      return bonusCaptures;
+    }
+  }
+
+  // RULE 2: MANDATORY KOWAKHA BEFORE THE HOME-LANE BONUS
+  // Apply this rule consistently to all four player colors (yellow, red, green, blue).
+  // When a player has a valid Kowakha/capture opportunity and another one of their pawns is in the
+  // designated home-entry position with exactly 10 steps remaining (cells 66 for yellow, 15 for red, 32 for green, 49 for blue):
+  // 1. The player must perform the valid Kowakha/capture first.
+  // 2. Only after the capture is completed may the player use the applicable additional 10-step move to enter the home lane.
+  // 3. Do not allow the player to skip the mandatory capture and move directly using the 10-step home-entry option.
+  // 4. If the capture is not legal, do not force it.
+  const hasCaptureOpportunity = rawMoves.some((m) => m.isCaptureMove);
+  if (hasCaptureOpportunity) {
+    const controlledColors = isOneVsOneEightPawnMode(state)
+      ? getControlledColorsForTurn(state, color)
+      : [color];
+    const tenStepColorsWithPawn = controlledColors.filter((c) => {
+      const designatedCell = getHomeEntryPositionWithTenSteps(c, state);
+      return (state.pawns[c] || []).some(
+        (pos, idx) => pos === designatedCell && getRemainingStepsToFinish(state, c, idx) === 10
+      );
+    });
+    if (tenStepColorsWithPawn.length > 0) {
+      // Must capture first! Filter out the 10-step home-entry move from the designated position
+      const movesExcludingTenStepHomeEntry = rawMoves.filter(
+        (m) =>
+          !(
+            tenStepColorsWithPawn.includes(m.color) &&
+            m.from === getHomeEntryPositionWithTenSteps(m.color, state) &&
+            m.stepsUsed === 10
+          )
+      );
+      const captures = movesExcludingTenStepHomeEntry.filter((m) => m.isCaptureMove);
+      if (captures.length > 0) {
+        return captures;
+      }
+      return movesExcludingTenStepHomeEntry;
+    }
+  }
+
+  // In 3P + Guard mode: Opponent capture takes strict priority over Guard capture!
+  if (state.gameModeType === '3p_guard' && state.guardColor) {
+    const regularOpponentCaptures = rawMoves.filter(
+      (m) => m.isCaptureMove && m.capturedTarget && m.capturedTarget.color !== state.guardColor
+    );
+    const guardCaptures = rawMoves.filter(
+      (m) => m.isCaptureMove && m.capturedTarget && m.capturedTarget.color === state.guardColor
+    );
+    if (regularOpponentCaptures.length > 0 && guardCaptures.length > 0) {
+      return regularOpponentCaptures;
+    }
+  }
+
+  // Mandatory capture enforcement:
+  // If any pawn has a valid capture move, and mandatoryCapture is enabled,
+  // the player MUST capture! Filter legal moves to only valid capture moves.
+  // If multiple pawns have valid capture moves (or multiple pawns can land on square 32),
+  // return all of them so the human player can freely choose which pawn to move.
+  if (state.rules.mandatoryCapture) {
+    const captures = rawMoves.filter((m) => m.isCaptureMove);
+    if (captures.length > 0) {
+      return captures;
+    }
+  }
+
+  return rawMoves;
+}
+
+function addHistory(
+  state: GameRoomState,
+  color: PlayerColor,
+  textDarija: string,
+  textMSA: string,
+  type: MoveHistoryEntry['type']
+) {
+  const owner = getOwnerOfColor(state, color);
+  state.lastAnnouncementDarija = textDarija;
+  state.lastAnnouncementMSA = textMSA;
+  state.history.unshift({
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    timestamp: Date.now(),
+    color,
+    playerName: owner?.name || COLOR_CONFIG[color].nameDarija,
+    textDarija,
+    textMSA,
+    type,
+  });
+  if (state.history.length > 30) {
+    state.history.pop();
+  }
+}
+
+export function advanceTurnToNextColor(state: GameRoomState) {
+  state.stateSeq = (state.stateSeq || 0) + 1;
+  state.diceRoll = null;
+  state.pendingBonus = 0;
+  state.consecutiveSixes = 0;
+  state.extraRollPendingAfterBonus = false;
+  state.lastMovedPawn = null;
+  state.turnStartTime = Date.now();
+
+  // In 1v1_classic mode, turn switching happens strictly between the two players (Team 1: blue+yellow vs Team 2: red+green),
+  // never between individual pawn colors of the same player!
+  if (isOneVsOneEightPawnMode(state)) {
+    const currentActive = getCurrentActiveColor(state);
+    const isTeam1Active = ONE_VS_ONE_TEAM_1_COLORS.includes(currentActive);
+    const nextTeamColors = isTeam1Active ? ONE_VS_ONE_TEAM_2_COLORS : ONE_VS_ONE_TEAM_1_COLORS;
+
+    for (const c of nextTeamColors) {
+      const allInGoal =
+        state.pawns[c]?.length > 0 &&
+        state.pawns[c].every((p) => isPawnInGoal(c, p, state));
+      if (!allInGoal) {
+        const idx = PLAYER_ORDER.indexOf(c);
+        if (idx !== -1) {
+          state.currentTurnIndex = idx;
+          return;
+        }
+      }
+    }
+
+    // Fallback if opponent team is completely in goal
+    const currentTeamColors = isTeam1Active ? ONE_VS_ONE_TEAM_1_COLORS : ONE_VS_ONE_TEAM_2_COLORS;
+    for (const c of currentTeamColors) {
+      const allInGoal =
+        state.pawns[c]?.length > 0 &&
+        state.pawns[c].every((p) => isPawnInGoal(c, p, state));
+      if (!allInGoal) {
+        const idx = PLAYER_ORDER.indexOf(c);
+        if (idx !== -1) {
+          state.currentTurnIndex = idx;
+          return;
+        }
+      }
+    }
+    return;
+  }
+
+  // Find next color that still has pawns not in goal
+  for (let i = 1; i <= 4; i++) {
+    const nextIdx = (state.currentTurnIndex + i) % 4;
+    const nextColor = PLAYER_ORDER[nextIdx];
+    const allInGoal = state.pawns[nextColor]?.length > 0 && state.pawns[nextColor].every((p) => isPawnInGoal(nextColor, p, state));
+    if (!allInGoal) {
+      state.currentTurnIndex = nextIdx;
+      return;
+    }
+  }
+}
+
+export function checkWinCondition(state: GameRoomState): boolean {
+  if (!state.placements) {
+    state.placements = [];
+  }
+
+  // 0. True 1v1 (8 pawns across 2 colors per player) Victory Condition:
+  // - Player 1 wins when all 4 BLUE and all 4 YELLOW pawns finish in BLUE goal (208).
+  // - Player 2 wins when all 4 RED and all 4 GREEN pawns finish in RED goal (308).
+  if (isOneVsOneEightPawnMode(state)) {
+    const team1Won = ONE_VS_ONE_TEAM_1_COLORS.every(
+      (c) => state.pawns[c]?.length > 0 && state.pawns[c].every((pos) => isPawnInGoal(c, pos, state))
+    );
+    const team2Won = ONE_VS_ONE_TEAM_2_COLORS.every(
+      (c) => state.pawns[c]?.length > 0 && state.pawns[c].every((pos) => isPawnInGoal(c, pos, state))
+    );
+
+    if (team1Won || team2Won) {
+      const winningColors = team1Won ? ONE_VS_ONE_TEAM_1_COLORS : ONE_VS_ONE_TEAM_2_COLORS;
+      const losingColors = team1Won ? ONE_VS_ONE_TEAM_2_COLORS : ONE_VS_ONE_TEAM_1_COLORS;
+      const winnerPlayer = state.players.find((p) =>
+        p.assignedColors.some((c) => winningColors.includes(c))
+      );
+      const loserPlayer = state.players.find((p) =>
+        p.assignedColors.some((c) => losingColors.includes(c))
+      );
+
+      state.status = 'FINISHED';
+      state.winnerPlayerId = winnerPlayer?.playerId || (team1Won ? 'player-1' : 'player-2');
+      state.winnerName = winnerPlayer?.name || (team1Won ? 'اللاعب 1 (الأزرق والأصفر)' : 'اللاعب 2 (الأحمر والأخضر)');
+      state.winnerColors = [...winningColors];
+      state.firstPlacePlayerId = state.winnerPlayerId;
+
+      if (state.placements.length === 0) {
+        state.placements.push({
+          playerId: state.winnerPlayerId,
+          name: state.winnerName,
+          rank: 1,
+          color: winningColors[0],
+          avatar: winnerPlayer?.avatar,
+          finishedAt: Date.now(),
+        });
+        if (loserPlayer) {
+          state.placements.push({
+            playerId: loserPlayer.playerId,
+            name: loserPlayer.name,
+            rank: 2,
+            color: losingColors[0],
+            avatar: loserPlayer.avatar,
+            finishedAt: Date.now(),
+          });
+          state.secondPlacePlayerId = loserPlayer.playerId;
+        }
+      }
+
+      addHistory(
+        state,
+        winningColors[0],
+        `مبروك! ${state.winnerName} دخل جميع البيادق الـ 8 ديالو للمرمى وفاز بالماتش (🏆)!`,
+        `مبارك! أدخل ${state.winnerName} جميع بيادقه الثمانية إلى المرمى وفاز بالمباراة (🏆)!`,
+        'win'
+      );
+      return true;
+    }
+    return false;
+  }
+
+  // 1. Guard ("L3ASSAS") Victory Condition: Guard captures 6 regular pawns
+  if (state.gameModeType === '3p_guard' && (state.guardCapturesCount || 0) >= 6) {
+    state.status = 'FINISHED';
+    state.winnerPlayerId = 'guard-bot';
+    state.winnerName = 'العساس (L3ASSAS)';
+    state.winnerColors = [state.guardColor || 'blue'];
+    addHistory(
+      state,
+      state.guardColor || 'blue',
+      'العساس اصطاد 6 بيادق وحسم الانتصار! فوز تاريخي للعساس (L3ASSAS)!',
+      'أسر العساس 6 بيادق وحسم الانتصار! فوز مستحق للعساس!',
+      'win'
+    );
+    return true;
+  }
+
+  // 2. 2v2 Cooperative Team Victory Condition:
+  if (state.gameModeType === '2v2_team') {
+    const team1Colors: PlayerColor[] = ['yellow', 'green'];
+    const team2Colors: PlayerColor[] = ['red', 'blue'];
+
+    const team1Won = team1Colors.every(
+      (c) => state.pawns[c]?.length > 0 && state.pawns[c].every((pos) => pos === COLOR_CONFIG[c].homePitch)
+    );
+    const team2Won = team2Colors.every(
+      (c) => state.pawns[c]?.length > 0 && state.pawns[c].every((pos) => pos === COLOR_CONFIG[c].homePitch)
+    );
+
+    if (team1Won || team2Won) {
+      const winningColors = team1Won ? team1Colors : team2Colors;
+      const winningTeamNum = team1Won ? 1 : 2;
+      const winningPlayers = state.players.filter((p) =>
+        p.assignedColors.some((c) => winningColors.includes(c))
+      );
+      state.status = 'FINISHED';
+      state.winnerPlayerId = winningPlayers[0]?.playerId || 'team';
+      state.winnerName = winningPlayers.map((p) => p.name).join(' و ');
+      state.winnerColors = winningColors;
+      addHistory(
+        state,
+        winningColors[0],
+        `مبروك للفريق ${winningTeamNum}! كملو جميع البيادق وربحو الماتش بتعاون أسطوري!`,
+        `مبارك للفريق ${winningTeamNum}! حقق الفريق الفوز المشترك بالتعاون الكامل!`,
+        'win'
+      );
+      return true;
+    }
+  }
+
+  for (const player of state.players) {
+    if (state.placements.some((p) => p.playerId === player.playerId)) {
+      continue;
+    }
+
+    const wonAllAssigned = player.assignedColors.every((c) =>
+      state.pawns[c]?.length > 0 && state.pawns[c].every((pos) => pos === COLOR_CONFIG[c].homePitch)
+    );
+
+    if (wonAllAssigned) {
+      if (state.placements.length === 0) {
+        // 1st Place Winner!
+        const award: FinishingPlacement = {
+          playerId: player.playerId,
+          name: player.name,
+          rank: 1,
+          color: player.assignedColors[0],
+          avatar: player.avatar,
+          finishedAt: Date.now(),
+        };
+        state.placements.push(award);
+        state.firstPlacePlayerId = player.playerId;
+        state.winnerPlayerId = player.playerId;
+        state.winnerName = player.name;
+        state.winnerColors = player.assignedColors;
+
+        // In 2-player mode, 1st and 2nd are determined immediately
+        if (state.mode === 2 || state.players.length <= 2) {
+          const secondPlayer = state.players.find((p) => p.playerId !== player.playerId);
+          if (secondPlayer) {
+            const secondAward: FinishingPlacement = {
+              playerId: secondPlayer.playerId,
+              name: secondPlayer.name,
+              rank: 2,
+              color: secondPlayer.assignedColors[0],
+              avatar: secondPlayer.avatar,
+              finishedAt: Date.now(),
+            };
+            state.placements.push(secondAward);
+            state.secondPlacePlayerId = secondPlayer.playerId;
+          }
+          state.status = 'FINISHED';
+          addHistory(
+            state,
+            player.assignedColors[0],
+            `مبروك! ${player.name} فاز بالمركز الأول (🏆) وسد الماتش!`,
+            `مبارك! فاز ${player.name} بالمركز الأول (🏆) وانتهت المباراة!`,
+            'win'
+          );
+          return true;
+        }
+
+        // In 4-player game, keep match running for remaining players until 2nd place is decided!
+        addHistory(
+          state,
+          player.assignedColors[0],
+          `مبروك لـ ${player.name}! فاز بالمركز الأول (🏆)! الماتش مستمر لتحديد المركز الثاني (🥈)!`,
+          `مبارك لـ ${player.name}! فاز بالمركز الأول (🏆)! المباراة مستمرة لتحديد صاحب المركز الثاني (🥈)!`,
+          'win'
+        );
+        return false;
+      } else if (state.placements.length === 1) {
+        // 2nd Place Winner!
+        const award: FinishingPlacement = {
+          playerId: player.playerId,
+          name: player.name,
+          rank: 2,
+          color: player.assignedColors[0],
+          avatar: player.avatar,
+          finishedAt: Date.now(),
+        };
+        state.placements.push(award);
+        state.secondPlacePlayerId = player.playerId;
+        state.status = 'FINISHED';
+        addHistory(
+          state,
+          player.assignedColors[0],
+          `مبروك لـ ${player.name}! حسم المركز الثاني (🥈)! انتهت المباراة وتهانينا للفائزين!`,
+          `مبارك لـ ${player.name}! حسم المركز الثاني (🥈)! انتهت المباراة وتهانينا للفائزين!`,
+          'win'
+        );
+        return true;
+      }
+    }
+  }
+
+  return state.status === 'FINISHED';
+}
+
+/**
+ * Process a Dice Roll on the authoritative state.
+ */
+export function executeDiceRoll(
+  state: GameRoomState,
+  forcedRollValue?: number
+): {
+  rolled: number;
+  threeSixesPenaltyTriggered: boolean;
+  legalMoves: LegalMove[];
+  autoPassedTurn: boolean;
+} {
+  const color = getCurrentActiveColor(state);
+  const colorMeta = COLOR_CONFIG[color];
+  const roll =
+    forcedRollValue && forcedRollValue >= 1 && forcedRollValue <= 6
+      ? forcedRollValue
+      : Math.floor(Math.random() * 6) + 1;
+
+  state.stateSeq = (state.stateSeq || 0) + 1;
+  state.diceRoll = roll;
+  state.pendingBonus = 0;
+  state.extraRollPendingAfterBonus = false;
+  if (!state.turnStartTime) {
+    state.turnStartTime = Date.now();
+  }
+
+  if (roll === 6) {
+    state.consecutiveSixes += 1;
+  } else {
+    state.consecutiveSixes = 0;
+  }
+
+  // Check 3rd consecutive 6 rule!
+  if (roll === 6 && state.consecutiveSixes >= 3) {
+    const penaltyEnabled = state.rules.threeSixesPenalty ?? true;
+    const controlledColors = isOneVsOneEightPawnMode(state)
+      ? getControlledColorsForTurn(state, color)
+      : [color];
+    const hasForwardPawn = controlledColors.some((c) => hasPawnInForwardPosition(state, c));
+
+    if (hasForwardPawn || !penaltyEnabled) {
+      // If the player DOES have a pawn in the required forward position (or penalty disabled):
+      // Do NOT return a pawn to the base.
+      // In that forward-position case, the third six does NOT grant another roll.
+      addHistory(
+        state,
+        color,
+        hasForwardPawn
+          ? `3 ستات متتابعة (${colorMeta.nameDarija})! عندو بيذق فـ ممر المرمى محمي من العقوبة، وانتقلات النوبة بدون رمية إضافية.`
+          : `3 ستات متتابعة لـ ${colorMeta.nameDarija}! انتهت الرميات وانتقلت النوبة.`,
+        hasForwardPawn
+          ? `ثلاث ستات متتالية (${colorMeta.nameMSA})! يوجد بيدق في ممر المرمى محمي من العقوبة، انتقل الدور دون رمية إضافية.`
+          : `ثلاث ستات متتالية لـ ${colorMeta.nameMSA}! انتهت الرميات وانتقل الدور.`,
+        'penalty'
+      );
+      advanceTurnToNextColor(state);
+      return {
+        rolled: roll,
+        threeSixesPenaltyTriggered: false,
+        legalMoves: [],
+        autoPassedTurn: true,
+      };
+    } else {
+      // If the player does NOT have a pawn in the forward position:
+      // Return the appropriate pawn to its starting base according to the game's existing penalty logic
+      const penalColor =
+        isOneVsOneEightPawnMode(state) &&
+        state.lastMovedPawn &&
+        controlledColors.includes(state.lastMovedPawn.color)
+          ? state.lastMovedPawn.color
+          : color;
+      const candidatePawn = getCandidatePawnForThreeSixesPenalty(state, penalColor);
+      if (candidatePawn !== -1 && candidatePawn !== undefined) {
+        state.pawns[penalColor][candidatePawn] = -1;
+        addHistory(
+          state,
+          penalColor,
+          `عقاب 3 ستات (${COLOR_CONFIG[penalColor].nameDarija})! البيذق رجع للدار وتبدلات النوبة.`,
+          `عقوبة ثلاث ستات متتالية (${COLOR_CONFIG[penalColor].nameMSA})! عاد البيدق إلى القاعدة وانتقل الدور.`,
+          'penalty'
+        );
+      } else {
+        addHistory(
+          state,
+          color,
+          `3 ستات متتابعة لـ ${colorMeta.nameDarija}! البيذق فـ خانة الأمان (سيگيرو) محمي من العقوبة وانتقلات النوبة.`,
+          `ثلاث ستات متتالية لـ ${colorMeta.nameMSA}! البيدق في خانة الأمان (السيغيرو) محمي من العقوبة وانتقل الدور.`,
+          'penalty'
+        );
+      }
+      advanceTurnToNextColor(state);
+      return {
+        rolled: roll,
+        threeSixesPenaltyTriggered: true,
+        legalMoves: [],
+        autoPassedTurn: true,
+      };
+    }
+  }
+
+  const legalMoves = getValidMovesForCurrentState(state);
+  state.currentLegalMoves = legalMoves;
+
+  if (legalMoves.length === 0) {
+    const hasReleased = hasEverReleasedPawn(state, color);
+    const grantsExtraRollOnSix =
+      roll === 6 &&
+      (state.rules.extraTurnOnSix ?? true) &&
+      hasReleased &&
+      state.consecutiveSixes < 3;
+
+    if (grantsExtraRollOnSix) {
+      // Clear current diceRoll so player can roll again
+      state.diceRoll = null;
+      addHistory(
+        state,
+        color,
+        `${colorMeta.nameDarija} جاب 6 وما عندو حتى حركة، لكن 6 كتعطيه رمية إضافية!`,
+        `حصل ${colorMeta.nameMSA} على 6 ولا توجد حركة، ولكن الرقم 6 يمنحه رمية إضافية!`,
+        'roll'
+      );
+      return {
+        rolled: roll,
+        threeSixesPenaltyTriggered: false,
+        legalMoves: [],
+        autoPassedTurn: false,
+      };
+    }
+
+    addHistory(
+      state,
+      color,
+      `${colorMeta.nameDarija} جاب ${roll} وما عندو حتى حركة قانونية.`,
+      `حصل ${colorMeta.nameMSA} على ${roll} ولا توجد حركة قانونية متاحة.`,
+      'roll'
+    );
+    return {
+      rolled: roll,
+      threeSixesPenaltyTriggered: false,
+      legalMoves: [],
+      autoPassedTurn: true,
+    };
+  }
+
+  const captureAvailable = legalMoves.some((m) => m.isCaptureMove);
+  const mchdoudeenAvailable = roll === 6 && legalMoves.some((m) => m.breaksBlock && SAFE_SQUARES.includes(m.from));
+  if (captureAvailable) {
+    addHistory(
+      state,
+      color,
+      `${colorMeta.nameDarija} جاب ${roll} — رد بالك! كاين كولان إجباري فـ هاد اللعب!`,
+      `حصل ${colorMeta.nameMSA} على ${roll} — انتبه! يوجد أسر إجباري متاح!`,
+      'roll'
+    );
+  } else if (mchdoudeenAvailable) {
+    addHistory(
+      state,
+      color,
+      `${colorMeta.nameDarija} جاب 6 — إجباري تفتح خانة الأمان (المشدودين / السيگيرو)!`,
+      `حصل ${colorMeta.nameMSA} على 6 — فتح خانة الأمان (المشدودين) إجباري!`,
+      'roll'
+    );
+  } else {
+    addHistory(
+      state,
+      color,
+      `${colorMeta.nameDarija} رمى النرد وجاب ${roll}.`,
+      `رمى ${colorMeta.nameMSA} النرد وحصل على ${roll}.`,
+      'roll'
+    );
+  }
+
+  return {
+    rolled: roll,
+    threeSixesPenaltyTriggered: false,
+    legalMoves,
+    autoPassedTurn: false,
+  };
+}
+
+/**
+ * Execute a selected pawn move on the authoritative state.
+ */
+export function executePawnMove(
+  state: GameRoomState,
+  color: PlayerColor,
+  pawnIndex: number,
+  targetToPos?: number
+): {
+  success: boolean;
+  errorDarija?: string;
+  errorMSA?: string;
+  penaltyTriggered?: boolean;
+  captured?: boolean;
+  goalReached?: boolean;
+  bonusGranted?: number;
+  extraRollGranted?: boolean;
+  canRollAgain?: boolean;
+  fromPos?: number;
+  toPos?: number;
+  movedPath?: number[];
+  releasedPawnIndices?: number[];
+  stepsUsed?: number;
+  pawnName?: string;
+} {
+  if (!isColorControlledByActivePlayer(state, color)) {
+    return {
+      success: false,
+      errorDarija: 'ماشي نوبة هاد اللون دابا!',
+      errorMSA: 'ليس دور هذا اللون الآن!',
+    };
+  }
+
+  if (state.diceRoll === null && state.pendingBonus <= 0) {
+    return {
+      success: false,
+      errorDarija: 'خاصك ترمي النرد أولاً!',
+      errorMSA: 'يجب رمي النرد أولاً!',
+    };
+  }
+
+  state.stateSeq = (state.stateSeq || 0) + 1;
+
+  const legalMoves = getValidMovesForCurrentState(state);
+  const matchesMoveColor = (m: LegalMove) =>
+    m.color === color || (state.gameModeType === '2v2_team' && m.isExitMove);
+
+  // 1. If targetToPos was provided by client, match color, pawnIndex, and destination
+  let selectedMove = targetToPos !== undefined
+    ? legalMoves.find((m) => matchesMoveColor(m) && m.pawnIndex === pawnIndex && m.to === targetToPos)
+    : undefined;
+
+  // 2. If no targetToPos specified:
+  // - If this pawn has a capturing move, choose it (never prioritize non-capturing long move over legal capture!)
+  // - Else if this pawn has a valid long move (12 steps), choose it (do not restrict player to short move!)
+  // - Else choose the available legal move
+  if (!selectedMove && targetToPos === undefined) {
+    const capturingMove = legalMoves.find((m) => matchesMoveColor(m) && m.pawnIndex === pawnIndex && m.isCaptureMove);
+    if (capturingMove) {
+      selectedMove = capturingMove;
+    } else {
+      // If long move is available for this pawn, default to it when no destination was specified
+      const longMove = legalMoves.find((m) => matchesMoveColor(m) && m.pawnIndex === pawnIndex && m.stepsUsed === 12);
+      const shortMove = legalMoves.find((m) => matchesMoveColor(m) && m.pawnIndex === pawnIndex && m.stepsUsed === 6);
+      selectedMove =
+        longMove ||
+        shortMove ||
+        legalMoves.find((m) => matchesMoveColor(m) && m.pawnIndex === pawnIndex);
+    }
+  }
+
+  const colorMeta = COLOR_CONFIG[color];
+  const effectiveCfg = getEffectiveColorConfig(state, color);
+  const isBonusMove = state.pendingBonus > 0;
+  const rollSteps = (state.pendingBonus > 0 ? state.pendingBonus : state.diceRoll) || 0;
+  const isQualifyingExit = !isBonusMove && isQualifyingPawnReleaseRoll(state.rules, rollSteps);
+  const allFourEligibleOut = isColorEligibleForLongSix(state, color);
+  const anyControlledColorEligibleForLongSix = getControlledColorsForTurn(state, color).some((c) =>
+    isColorEligibleForLongSix(state, c)
+  );
+  const fromPos = state.pawns[color][pawnIndex];
+
+  // Authoritatively compute raw moves to verify if an exit or long move is legally available
+  const allRawMoves = computeRawLegalMoves(
+    state,
+    color,
+    rollSteps
+  );
+  const mandatoryExits = allRawMoves.filter((m) => m.isExitMove);
+  const safeSquareBlocks = getSafeSquareStackedCells(state, color);
+  const mandatorySafeSquareMoves =
+    state.diceRoll === 6 && !isBonusMove && (state.rules.mustBreakBlockOnSix ?? true)
+      ? allRawMoves.filter((m) => safeSquareBlocks.includes(m.from))
+      : [];
+
+  // Tangier Rule: Detect if a legal long six (12 steps) was genuinely available to the player
+  const isSixRoll = !isBonusMove && state.diceRoll === 6;
+  const hadLegalLongSixAvailable =
+    isSixRoll &&
+    anyControlledColorEligibleForLongSix &&
+    Boolean(state.rules.allOutSixMovesTwelve) &&
+    (legalMoves.some((m) => m.stepsUsed === 12) ||
+      allRawMoves.some((m) => m.stepsUsed === 12));
+
+  if (!selectedMove) {
+    // RULE 1: Rolling 5 - if a pawn must exit the base but the player moves another pawn instead,
+    // return the incorrectly moved pawn to its own base. The pawn waiting to exit stays in the base.
+    if (isQualifyingExit && mandatoryExits.length > 0) {
+      if (fromPos !== -1) {
+        state.pawns[color][pawnIndex] = -1;
+        state.pendingBonus = 0;
+        advanceTurnToNextColor(state);
+        addHistory(
+          state,
+          color,
+          `عقاب عدم إخراج البيذق فـ 5! رجع البيذق ${pawnIndex + 1} للقشلة حيت ما خرجتيش، والبيذق المنتظر بقى فالدار!`,
+          `عقوبة عدم إخراج البيدق في 5! عاد البيدق المتحرك إلى القاعدة وبقي البيدق المنتظر في القاعدة!`,
+          'penalty'
+        );
+        return {
+          success: false,
+          penaltyTriggered: true,
+          fromPos,
+          toPos: -1,
+          errorDarija: 'إجباري تخرج البيذق من القشلة أولاً! كعقوبة، رجع البيذق اللي تحرك للقشلة.',
+          errorMSA: 'يجب إخراج البيدق من القاعدة أولاً! كعقوبة، عاد البيدق المتحرك إلى القاعدة.',
+        };
+      }
+      return {
+        success: false,
+        errorDarija: 'إجباري تخرج البيذق من القشلة أولاً!',
+        errorMSA: 'يجب إخراج البيدق من القاعدة أولاً!',
+      };
+    }
+
+    // MANDATORY SAFE SQUARE BLOCKADE (سيگيرو) OPENING ON 6:
+    // If a player rolls a 6 and has a blockade (same-color or mixed-color) on a safe square that can open,
+    // moving an unrelated pawn instead returns the incorrectly moved pawn to base as penalty!
+    if (
+      state.diceRoll === 6 &&
+      !isBonusMove &&
+      (state.rules.mustBreakBlockOnSix ?? true) &&
+      safeSquareBlocks.length > 0 &&
+      mandatorySafeSquareMoves.length > 0 &&
+      fromPos !== -1 &&
+      !safeSquareBlocks.includes(fromPos)
+    ) {
+      state.pawns[color][pawnIndex] = -1;
+      state.pendingBonus = 0;
+      advanceTurnToNextColor(state);
+      addHistory(
+        state,
+        color,
+        `عقاب عدم فتح السيگيرو! ${colorMeta.nameDarija} جاب 6 وتجاهل فتح حاجز خانة الأمان، ورجع البيذق ${pawnIndex + 1} للقشلة!`,
+        `عقوبة عدم فتح الحاجز في مربع الأمان! حصل ${colorMeta.nameMSA} على 6 وتجاهل فتح الحاجز في مربع الأمان، عاد البيدق إلى القاعدة!`,
+        'penalty'
+      );
+      return {
+        success: false,
+        penaltyTriggered: true,
+        fromPos,
+        toPos: -1,
+        errorDarija: 'إجباري فتح حاجز خانة الأمان (السيگيرو) أولاً! كعقوبة، رجع البيذق اللي تحرك للقشلة.',
+        errorMSA: 'يجب فتح الحاجز في مربع الأمان أولاً! كعقوبة، عاد البيدق المتحرك إلى القاعدة.',
+      };
+    }
+
+    // RULE 1: Rolling 6 with all 4 eligible pawns of a color outside - forced long move (12 steps):
+    // If a legal 12-step long move is available, it must be prioritized over any 6-step short move.
+    if (
+      isSixRoll &&
+      anyControlledColorEligibleForLongSix &&
+      Boolean(state.rules.allOutSixMovesTwelve) &&
+      hadLegalLongSixAvailable
+    ) {
+      const trace6 = traceMovePath(state, color, pawnIndex, 6);
+      if (trace6 && (targetToPos === undefined || trace6.destination === targetToPos)) {
+        const entersHomeLane6 = isHomeLaneEntryMove(state, color, fromPos, trace6.destination);
+        if (!entersHomeLane6) {
+          return {
+            success: false,
+            errorDarija: 'حركة 12 خطوة (الستطويلة) إجبارية حيت عندك 4 بيادق خارجين ومتاحة! ما يمكنش تختار 6 خطوات.',
+            errorMSA: 'الحركة الطويلة (12 خطوة) إجبارية عند توفر حركة قانونية! لا يمكنك اختيار 6 خطوات.',
+          };
+        }
+      }
+    }
+
+    // When a color has fewer than 4 pawns outside home, use normal 6-step rules rather than granting 12-step long move.
+    // Enforce penalty when 12-step move is attempted violating the rule requiring 4 eligible pawns of that color outside base
+    if (isSixRoll && fromPos !== -1 && targetToPos !== undefined) {
+      const trace12 = traceMovePath(state, color, pawnIndex, 12);
+      if (trace12 && trace12.destination === targetToPos && !allFourEligibleOut) {
+        state.pawns[color][pawnIndex] = -1;
+        state.pendingBonus = 0;
+        advanceTurnToNextColor(state);
+        addHistory(
+          state,
+          color,
+          `عقاب الستطويلة! ${colorMeta.nameDarija} حاول يدير 12 خطوة وما عندوش 4 بيادق خارجين، ورجع البيذق للدار!`,
+          `عقوبة الحركة الطويلة! حاول ${colorMeta.nameMSA} التحرك 12 خطوة دون وجود 4 بيادق خارج القاعدة، عاد البيدق إلى القاعدة!`,
+          'penalty'
+        );
+        return {
+          success: false,
+          penaltyTriggered: true,
+          fromPos,
+          toPos: -1,
+          errorDarija: 'الستطويلة ممنوعة حيت ما عندكش 4 بيادق خارجين من هاد اللون! كعقوبة، رجع البيذق للقشلة.',
+          errorMSA: 'الحركة الطويلة ممنوعة لعدم وجود 4 بيادق من هذا اللون خارج القاعدة! كعقوبة، عاد البيدق إلى القاعدة.',
+        };
+      }
+    }
+
+    // RULE 2: Mandatory Kowakha before the home-lane bonus:
+    const designatedTenCell = getHomeEntryPositionWithTenSteps(color, state);
+    const isTenStepFromDesignated =
+      fromPos === designatedTenCell &&
+      (targetToPos === effectiveCfg.homePitch || (targetToPos === undefined && rollSteps === 10));
+    if (isTenStepFromDesignated) {
+      const availableCaptures = allRawMoves.filter((m) => m.isCaptureMove && m.from !== designatedTenCell);
+      if (availableCaptures.length > 0) {
+        return {
+          success: false,
+          errorDarija: 'الكواخة (الأسر) إجبارية قبل الدخول للممر بـ 10 خطوات! خاصك تاكل أولاً.',
+          errorMSA: 'الأسر إجباري قبل الدخول إلى ممر الأمان بـ 10 خطوات! يجب عليك الأسر أولاً.',
+        };
+      }
+    }
+
+    return {
+      success: false,
+      errorDarija: 'هاد الحركة غير قانونية!',
+      errorMSA: 'هذه الحركة غير قانونية!',
+    };
+  }
+
+  // Mandatory Safe Square Blockade (سيگيرو) Opening Priority on 6:
+  if (
+    state.diceRoll === 6 &&
+    !isBonusMove &&
+    (state.rules.mustBreakBlockOnSix ?? true) &&
+    safeSquareBlocks.length > 0 &&
+    mandatorySafeSquareMoves.length > 0 &&
+    !safeSquareBlocks.includes(fromPos)
+  ) {
+    if (fromPos !== -1) {
+      state.pawns[color][pawnIndex] = -1;
+      state.pendingBonus = 0;
+      advanceTurnToNextColor(state);
+      addHistory(
+        state,
+        color,
+        `عقاب عدم فتح السيگيرو! ${colorMeta.nameDarija} جاب 6 وتجاهل فتح حاجز خانة الأمان، ورجع البيذق ${pawnIndex + 1} للقشلة!`,
+        `عقوبة عدم فتح الحاجز في مربع الأمان! حصل ${colorMeta.nameMSA} على 6 وتجاهل فتح الحاجز في مربع الأمان، عاد البيدق إلى القاعدة!`,
+        'penalty'
+      );
+    }
+    return {
+      success: false,
+      penaltyTriggered: true,
+      fromPos,
+      toPos: -1,
+      errorDarija: 'إجباري فتح حاجز خانة الأمان (السيگيرو) أولاً! كعقوبة، رجع البيذق اللي تحرك للقشلة.',
+      errorMSA: 'يجب فتح الحاجز في مربع الأمان أولاً! كعقوبة، عاد البيدق المتحرك إلى القاعدة.',
+    };
+  }
+
+  // 1. Mandatory Pawn Release Priority (When rolling a qualifying exit roll, e.g. 5):
+  if (isQualifyingExit && mandatoryExits.length > 0) {
+    if (!selectedMove.isExitMove) {
+      if (fromPos !== -1) {
+        state.pawns[color][pawnIndex] = -1;
+        state.pendingBonus = 0;
+        advanceTurnToNextColor(state);
+        addHistory(
+          state,
+          color,
+          `عقاب عدم إخراج البيذق فـ 5! رجع البيذق ${pawnIndex + 1} للقشلة حيت ما خرجتيش، والبيذق المنتظر بقى فالدار!`,
+          `عقوبة عدم إخراج البيدق في 5! عاد البيدق المتحرك إلى القاعدة وبقي البيدق المنتظر في القاعدة!`,
+          'penalty'
+        );
+      }
+      return {
+        success: false,
+        penaltyTriggered: true,
+        fromPos,
+        toPos: -1,
+        errorDarija: 'إجباري تخرج البيذق من القشلة أولاً! كعقوبة، رجع البيذق اللي تحرك للقشلة.',
+        errorMSA: 'يجب إخراج البيدق من القاعدة أولاً! كعقوبة، عاد البيدق المتحرك إلى القاعدة.',
+      };
+    }
+  }
+
+  // 2. Mandatory Follow-up Capture on Bonus (+10 / +20 steps):
+  if (isBonusMove) {
+    const bonusCaptures = allRawMoves.filter((m) => m.isCaptureMove);
+    if (bonusCaptures.length > 0 && !selectedMove.isCaptureMove) {
+      return {
+        success: false,
+        errorDarija: `الكولان إجباري في حركة البونص (+${rollSteps})! خاصك تاكل بالبيذق المؤهل.`,
+        errorMSA: `الأسر إجباري في حركة المكافأة (+${rollSteps})! يجب الأسر بالبيدق المؤهل.`,
+      };
+    }
+  }
+
+  // 3. Mandatory Capture Priority (ONLY applicable when no mandatory exit was required):
+  const mandatoryCaptures = allRawMoves.filter((m) => m.isCaptureMove);
+  if (
+    state.rules.mandatoryCapture &&
+    mandatoryCaptures.length > 0 &&
+    !selectedMove.isCaptureMove &&
+    !selectedMove.isExitMove
+  ) {
+    if (state.rules.penalizeMissedCapture) {
+      // Return the offending pawn (the one that had the capture opportunity) to its home nest!
+      const offendingMove = mandatoryCaptures[0];
+      state.pawns[offendingMove.color][offendingMove.pawnIndex] = -1;
+      state.pendingBonus = 0;
+
+      addHistory(
+        state,
+        offendingMove.color,
+        `عقاب الكولان المنسي! ${colorMeta.nameDarija} تجاهل الكولان الإجباري ورجع البيذق ديالو للدار!`,
+        `عقوبة تجاهل الأسر الإجباري! عاد بيدق ${colorMeta.nameMSA} إلى القاعدة!`,
+        'penalty'
+      );
+
+      if (state.diceRoll === 6) {
+        state.diceRoll = null;
+        return {
+          success: true,
+          penaltyTriggered: true,
+          extraRollGranted: true,
+        };
+      }
+
+      advanceTurnToNextColor(state);
+      return {
+        success: true,
+        penaltyTriggered: true,
+      };
+    } else {
+      return {
+        success: false,
+        errorDarija: 'الكولان إجباري! خاصك تاكل البيذق المنافس.',
+        errorMSA: 'الأسر إجباري! يجب عليك أسر بيدق المنافس.',
+      };
+    }
+  }
+
+  // RULE 1: Forced long move on a roll of 6 when eligible pawns are outside
+  // (unless the selected move is a valid home-lane entry move for a pawn whose 12-step move would overshoot goal):
+  if (
+    isSixRoll &&
+    anyControlledColorEligibleForLongSix &&
+    Boolean(state.rules.allOutSixMovesTwelve) &&
+    hadLegalLongSixAvailable &&
+    selectedMove.stepsUsed === 6 &&
+    !selectedMove.isCaptureMove &&
+    !isHomeLaneEntryMove(state, selectedMove.color, selectedMove.from, selectedMove.to)
+  ) {
+    const trace12 = traceMovePath(state, selectedMove.color, selectedMove.pawnIndex, 12);
+    if (trace12) {
+      return {
+        success: false,
+        errorDarija: 'حركة 12 خطوة (الستطويلة) إجبارية حيت عندك 4 بيادق خارجين ومتاحة! ما يمكنش تختار 6 خطوات.',
+        errorMSA: 'الحركة الطويلة (12 خطوة) إجبارية عند توفر حركة قانونية! لا يمكنك اختيار 6 خطوات.',
+      };
+    }
+  }
+
+  // RULE 2: Mandatory Kowakha before home-lane bonus guard:
+  const designatedTenCell = getHomeEntryPositionWithTenSteps(color, state);
+  if (
+    selectedMove.from === designatedTenCell &&
+    selectedMove.stepsUsed === 10 &&
+    allRawMoves.some((m) => m.isCaptureMove && m.from !== designatedTenCell)
+  ) {
+    return {
+      success: false,
+      errorDarija: 'الكواخة (الأسر) إجبارية قبل الدخول للممر بـ 10 خطوات! خاصك تاكل أولاً.',
+      errorMSA: 'الأسر إجباري قبل الدخول إلى ممر الأمان بـ 10 خطوات! يجب عليك الأسر أولاً.',
+    };
+  }
+
+  // Calculate movement path for step-by-step visual animation across connected players
+  const trace = traceMovePath(state, color, pawnIndex, selectedMove.stepsUsed);
+  const toPos = selectedMove.to;
+  const movedPath = selectedMove.isExitMove ? [selectedMove.to] : (trace?.path || [selectedMove.to]);
+  let releasedPawnIndices = [pawnIndex];
+
+  // Execute the move
+  if (selectedMove.isExitMove) {
+    // Teammate release support in 2v2 mode:
+    if (selectedMove.color !== color && state.gameModeType === '2v2_team') {
+      state.hasReleasedPawnAtLeastOnce[selectedMove.color] = true;
+      state.pawns[selectedMove.color][selectedMove.pawnIndex] = selectedMove.to;
+      addHistory(
+        state,
+        color,
+        `${colorMeta.nameDarija} عاون صاحبو فـ الفريق وخرج ليه بيذق فـ الخانة ${selectedMove.to}!`,
+        `ساعد ${colorMeta.nameMSA} زميله في الفريق وأخرج له بيدقاً في المربع ${selectedMove.to}!`,
+        'move'
+      );
+      advanceTurnToNextColor(state);
+      return {
+        success: true,
+        fromPos: -1,
+        toPos: selectedMove.to,
+        movedPath: [selectedMove.to],
+        releasedPawnIndices: [selectedMove.pawnIndex],
+        stepsUsed: selectedMove.stepsUsed,
+      };
+    }
+
+    const controlledColors = isOneVsOneEightPawnMode(state)
+      ? getControlledColorsForTurn(state, color)
+      : [color];
+    for (const c of controlledColors) {
+      state.hasReleasedPawnAtLeastOnce[c] = true;
+    }
+
+    const designatedStartCell = getEffectiveStartCell(state, color);
+    const homePawns = state.pawns[color]
+      .map((pos, idx) => ({ pos, idx }))
+      .filter((p) => p.pos === -1);
+    const pawnsAlreadyOnStart = controlledColors.reduce(
+      (cnt, c) => cnt + (state.pawns[c] || []).filter((pos) => pos === designatedStartCell).length,
+      0
+    );
+
+    const isFirstOpeningRelease = !controlledColors.some(
+      (c) => state.openingFiveUsed?.[c] || state.hasUsedOpeningFive?.[c]
+    );
+    const shouldReleaseTwo =
+      state.rules.releasePawnsCount === 2 ||
+      (Boolean(state.rules.firstExitReleasesTwo) && (state.rules.releasePawnsCount ?? 1) === 1 && isFirstOpeningRelease);
+
+    for (const c of controlledColors) {
+      state.openingFiveUsed[c] = true;
+      state.hasUsedOpeningFive[c] = true;
+    }
+
+    if (shouldReleaseTwo && homePawns.length >= 2 && pawnsAlreadyOnStart === 0) {
+      const secondPawn = homePawns.find((p) => p.idx !== pawnIndex);
+      state.pawns[color][pawnIndex] = designatedStartCell;
+      if (secondPawn) {
+        state.pawns[color][secondPawn.idx] = designatedStartCell;
+        releasedPawnIndices = [pawnIndex, secondPawn.idx];
+      }
+      state.lastMovedPawn = { color, pawnIndex };
+      addHistory(
+        state,
+        color,
+        `خروج جوج بيادق لـ ${colorMeta.nameDarija} على نقطة الانطلاق (${designatedStartCell})!`,
+        `خروج بيدقين معاً لـ ${colorMeta.nameMSA} على نقطة الانطلاق (${designatedStartCell})!`,
+        'move'
+      );
+    } else {
+      state.pawns[color][pawnIndex] = designatedStartCell;
+      state.lastMovedPawn = { color, pawnIndex };
+      addHistory(
+        state,
+        color,
+        `${colorMeta.nameDarija} خرج بيذق للخانة ${designatedStartCell}.`,
+        `أخرج ${colorMeta.nameMSA} بيدقاً إلى المربع ${designatedStartCell}.`,
+        'move'
+      );
+    }
+  } else {
+    state.pawns[color][pawnIndex] = selectedMove.to;
+    state.lastMovedPawn = { color, pawnIndex };
+  }
+
+  // Handle Capture (+20 Bonus) with consecutive capture chaining — strictly for verified opponent pawns
+  if (
+    selectedMove.isCaptureMove &&
+    selectedMove.capturedTarget &&
+    !areColorsTeammates(state, color, selectedMove.capturedTarget.color) &&
+    state.pawns[selectedMove.capturedTarget.color]?.[selectedMove.capturedTarget.pawnIndex] === selectedMove.to
+  ) {
+    const target = selectedMove.capturedTarget;
+    if (state.guardColor && target.color === state.guardColor) {
+      // Guard pawn resets to protected safe squares [12, 29, 46, 63]
+      const guardResetSquares = [12, 29, 46, 63];
+      state.pawns[target.color][target.pawnIndex] = guardResetSquares[target.pawnIndex] || 12;
+    } else {
+      state.pawns[target.color][target.pawnIndex] = -1;
+    }
+
+    if (state.guardColor && color === state.guardColor) {
+      state.guardCapturesCount = (state.guardCapturesCount || 0) + 1;
+    }
+
+    const controlledColors = isOneVsOneEightPawnMode(state)
+      ? getControlledColorsForTurn(state, color)
+      : [color];
+    for (const c of controlledColors) {
+      state.hasCapturedAtLeastOnce[c] = true;
+    }
+
+    const owner = getOwnerOfColor(state, color);
+    if (owner) owner.capturesCount += 1;
+
+    const targetMeta = COLOR_CONFIG[target.color];
+    const bonus = state.rules.captureBonusSteps;
+
+    if (bonus > 0) {
+      state.pendingBonus = bonus;
+      state.turnStartTime = Date.now();
+      // Requirement 2: A legal move after rolling 6 preserves the extra-roll entitlement
+      // (whether long 12 or short 6, or fewer than 4 pawns out)
+      if (isSixRoll) {
+        state.extraRollPendingAfterBonus = true;
+      } else {
+        state.extraRollPendingAfterBonus = false;
+      }
+      state.diceRoll = null;
+
+      addHistory(
+        state,
+        color,
+        `كولان واعر! ${colorMeta.nameDarija} كلا بيذق ${targetMeta.nameDarija} وربح +${bonus} خطوة!`,
+        `أسر ناجح! أسر ${colorMeta.nameMSA} بيدق ${targetMeta.nameMSA} وحصل على +${bonus} خطوة إضافية!`,
+        'capture'
+      );
+
+      // Check if any pawn can use the bonus
+      const bonusMoves = getValidMovesForCurrentState(state);
+      if (bonusMoves.length > 0) {
+        return {
+          success: true,
+          captured: true,
+          bonusGranted: bonus,
+          extraRollGranted: false,
+          fromPos,
+          toPos,
+          movedPath,
+          releasedPawnIndices,
+          stepsUsed: selectedMove.stepsUsed,
+        };
+      } else {
+        state.pendingBonus = 0;
+        addHistory(
+          state,
+          color,
+          `ما كاين حتى بيذق يقدر يتحرك بـ ${bonus} خطوة.`,
+          `لا يوجد بيدق متاح للتحرك بـ ${bonus} خطوة.`,
+          'move'
+        );
+        if (state.extraRollPendingAfterBonus) {
+          state.extraRollPendingAfterBonus = false;
+          state.diceRoll = null;
+          state.turnStartTime = Date.now();
+          return {
+            success: true,
+            captured: true,
+            extraRollGranted: true,
+            canRollAgain: true,
+            fromPos,
+            toPos,
+            movedPath,
+            releasedPawnIndices,
+            stepsUsed: selectedMove.stepsUsed,
+          };
+        } else {
+          advanceTurnToNextColor(state);
+          return {
+            success: true,
+            captured: true,
+            extraRollGranted: false,
+            canRollAgain: false,
+            fromPos,
+            toPos,
+            movedPath,
+            releasedPawnIndices,
+            stepsUsed: selectedMove.stepsUsed,
+          };
+        }
+      }
+    } else {
+      addHistory(
+        state,
+        color,
+        `كولان واعر! ${colorMeta.nameDarija} كلا بيذق ${targetMeta.nameDarija}!`,
+        `أسر ناجح! أسر ${colorMeta.nameMSA} بيدق ${targetMeta.nameMSA}!`,
+        'capture'
+      );
+      if (isSixRoll) {
+        state.diceRoll = null;
+        state.turnStartTime = Date.now();
+        return {
+          success: true,
+          captured: true,
+          extraRollGranted: true,
+          fromPos,
+          toPos,
+          movedPath,
+          releasedPawnIndices,
+          stepsUsed: selectedMove.stepsUsed,
+        };
+      } else {
+        advanceTurnToNextColor(state);
+        return {
+          success: true,
+          captured: true,
+          extraRollGranted: false,
+          fromPos,
+          toPos,
+          movedPath,
+          releasedPawnIndices,
+          stepsUsed: selectedMove.stepsUsed,
+        };
+      }
+    }
+  }
+
+  // Handle Goal Entry (+10 Bonus)
+  if (selectedMove.isGoalEntry) {
+    // Check if game won
+    if (checkWinCondition(state)) {
+      return {
+        success: true,
+        goalReached: true,
+        fromPos,
+        toPos,
+        movedPath,
+        releasedPawnIndices,
+        stepsUsed: selectedMove.stepsUsed,
+      };
+    }
+
+    const canReceiveGoalBonus =
+      !state.rules.requireCaptureBeforeGoalBonus || state.hasCapturedAtLeastOnce[color];
+
+    if (canReceiveGoalBonus && state.rules.goalBonusSteps > 0) {
+      const bonus = state.rules.goalBonusSteps;
+      state.pendingBonus = bonus;
+      if (isSixRoll) {
+        state.extraRollPendingAfterBonus = true;
+      }
+
+      addHistory(
+        state,
+        color,
+        `هدف فـ التيران! ${colorMeta.nameDarija} دخل بيذق للمرمى وربح +${bonus} خطوات!`,
+        `هدف رائع! أدخل ${colorMeta.nameMSA} بيدقاً للمرمى وحصل على +${bonus} خطوات إضافية!`,
+        'goal'
+      );
+
+      const bonusMoves = getValidMovesForCurrentState(state);
+      if (bonusMoves.length > 0) {
+        return {
+          success: true,
+          goalReached: true,
+          bonusGranted: bonus,
+          fromPos,
+          toPos,
+          movedPath,
+          releasedPawnIndices,
+          stepsUsed: selectedMove.stepsUsed,
+        };
+      } else {
+        state.pendingBonus = 0;
+      }
+    } else {
+      addHistory(
+        state,
+        color,
+        `${colorMeta.nameDarija} دخل للمرمى!`,
+        `دخل بيدق ${colorMeta.nameMSA} إلى المرمى!`,
+        'goal'
+      );
+    }
+  }
+
+  // Normal move message if not capture or goal
+  if (!selectedMove.isCaptureMove && !selectedMove.isGoalEntry) {
+    if (selectedMove.isExitMove) {
+      addHistory(
+        state,
+        color,
+        `${colorMeta.nameDarija} خرج بيذق جديد للخانة ${selectedMove.to}.`,
+        `أخرج ${colorMeta.nameMSA} بيدقاً جديداً إلى المربع ${selectedMove.to}.`,
+        'move'
+      );
+    } else {
+      addHistory(
+        state,
+        color,
+        `${colorMeta.nameDarija} حرك بيذق من ${selectedMove.from} لـ ${selectedMove.to} (${selectedMove.stepsUsed} خطوات).`,
+        `حرك ${colorMeta.nameMSA} بيدقاً إلى ${selectedMove.to} (${selectedMove.stepsUsed} خطوات).`,
+        'move'
+      );
+    }
+  }
+
+  // Clear pending bonus if this move was a bonus move
+  const wasBonusMove = isBonusMove;
+  state.pendingBonus = 0;
+
+  // Rule 5: If the player earned an extra roll from a long-6 capture, grant it now that bonus steps are complete!
+  if (wasBonusMove && state.extraRollPendingAfterBonus) {
+    state.extraRollPendingAfterBonus = false;
+    state.diceRoll = null;
+    state.turnStartTime = Date.now();
+    addHistory(
+      state,
+      color,
+      `حركة البونص كملات! ${colorMeta.nameDarija} عندو رمية إضافية حيت جاب 6 ولعب الستطويلة.`,
+      `اكتملت حركة المكافأة! لدى ${colorMeta.nameMSA} رمية إضافية لحصوله على 6 ولعب الحركة الطويلة.`,
+      'move'
+    );
+    return {
+      success: true,
+      captured: Boolean(selectedMove.isCaptureMove),
+      extraRollGranted: true,
+      canRollAgain: true,
+      goalReached: selectedMove.isGoalEntry,
+      fromPos,
+      toPos,
+      movedPath,
+      releasedPawnIndices,
+      stepsUsed: selectedMove.stepsUsed,
+    };
+  }
+
+  // Tangier Rule 2: If player rolled a 6 (and this was NOT a bonus move), any legal move (long 12 or short 6)
+  // grants an extra roll, as long as consecutiveSixes < 3 and extraTurnOnSix is enabled!
+  const canGetExtraRollOnSix =
+    !wasBonusMove &&
+    isSixRoll &&
+    (state.rules.extraTurnOnSix ?? true) &&
+    state.consecutiveSixes < 3;
+
+  if (canGetExtraRollOnSix) {
+    state.diceRoll = null;
+    state.turnStartTime = Date.now();
+    return {
+      success: true,
+      captured: Boolean(selectedMove.isCaptureMove),
+      extraRollGranted: true,
+      canRollAgain: true,
+      fromPos,
+      toPos,
+      movedPath,
+      releasedPawnIndices,
+      stepsUsed: selectedMove.stepsUsed,
+    };
+  }
+
+  // Otherwise advance turn
+  advanceTurnToNextColor(state);
+  return {
+    success: true,
+    captured: Boolean(selectedMove.isCaptureMove),
+    extraRollGranted: false,
+    canRollAgain: false,
+    goalReached: selectedMove.isGoalEntry,
+    fromPos,
+    toPos,
+    movedPath,
+    releasedPawnIndices,
+    stepsUsed: selectedMove.stepsUsed,
+  };
+}
+
+/**
+ * Computes the forward step progress of a single pawn from its home nest (0 = in nest, 72 = in goal).
+ */
+export function getPawnStepProgress(state: GameRoomState, color: PlayerColor, pos: number): number {
+  if (pos === -1) return 0;
+  const cfg = getEffectiveColorConfig(state, color);
+  if (pos === cfg.homePitch || isPawnInGoal(color, pos, state)) return 72;
+  if (pos >= cfg.homeLaneStart && pos <= cfg.homeLaneStart + 6) {
+    return 64 + (pos - cfg.homeLaneStart + 1);
+  }
+  if (pos >= 1 && pos <= 68) {
+    return ((pos - cfg.startCell + 68) % 68) + 1;
+  }
+  return 0;
+}
+
+/**
+ * Resolves an active match when the configured match timer expires.
+ * Uses existing game rules:
+ * 1. Finished pawns in goal (`goalsCount`, 100 pts each)
+ * 2. Capture bonus points (`capturesCount * 20`)
+ * 3. Total forward step progress of pawns on the board/finishing lane (`progressSteps`)
+ * If the top players are tied across all criteria, declares an official Draw (`isDraw: true`).
+ */
+export function resolveMatchByTimeLimit(state: GameRoomState): {
+  isDraw: boolean;
+  winnerPlayerId: string | null;
+  winnerName: string | null;
+  breakdown: MatchTimeScoreBreakdown[];
+} {
+  const candidates = state.players.filter((p) => p.playerId !== 'guard-bot');
+  const breakdown: MatchTimeScoreBreakdown[] = candidates.map((p) => {
+    let goalsCount = 0;
+    let progressSteps = 0;
+    for (const c of p.assignedColors) {
+      for (const pos of state.pawns[c] || []) {
+        if (isPawnInGoal(c, pos, state)) {
+          goalsCount += 1;
+        }
+        progressSteps += getPawnStepProgress(state, c, pos);
+      }
+    }
+    const capturesCount = p.capturesCount || 0;
+    const capturePoints = capturesCount * (state.rules.captureBonusSteps || 20);
+    const totalScore = goalsCount * 100 + capturePoints;
+    return {
+      playerId: p.playerId,
+      name: p.name,
+      colors: p.assignedColors,
+      goalsCount,
+      capturesCount,
+      capturePoints,
+      progressSteps,
+      totalScore,
+    };
+  });
+
+  breakdown.sort((a, b) => {
+    if (b.totalScore !== a.totalScore) return b.totalScore - a.totalScore;
+    if (b.goalsCount !== a.goalsCount) return b.goalsCount - a.goalsCount;
+    if (b.capturePoints !== a.capturePoints) return b.capturePoints - a.capturePoints;
+    return b.progressSteps - a.progressSteps;
+  });
+
+  state.matchTimeResultBreakdown = breakdown;
+  state.status = 'FINISHED';
+  state.diceRoll = null;
+  state.pendingBonus = 0;
+
+  if (breakdown.length === 0) {
+    state.isDraw = true;
+    state.winReason = 'time_expired_draw';
+    state.winnerPlayerId = null;
+    state.winnerName = 'تعادل (انتهاء الوقت)';
+    state.winnerColors = [];
+    return { isDraw: true, winnerPlayerId: null, winnerName: state.winnerName, breakdown };
+  }
+
+  const first = breakdown[0];
+  const second = breakdown[1];
+  const isTied =
+    second !== undefined &&
+    first.totalScore === second.totalScore &&
+    first.goalsCount === second.goalsCount &&
+    first.capturePoints === second.capturePoints &&
+    first.progressSteps === second.progressSteps;
+
+  if (isTied) {
+    state.isDraw = true;
+    state.winReason = 'time_expired_draw';
+    state.winnerPlayerId = null;
+    state.winnerName = 'تعادل (انتهاء وقت اللعب)';
+    state.winnerColors = [];
+    const drawMsgDarija = `سالا وقت الماتش! النتيجة تعادل عادل بين ${first.name} و ${second.name} (${first.totalScore} نقطة، ${first.progressSteps} خطوة).`;
+    const drawMsgMSA = `انتهى وقت المباراة! النتيجة تعادل بين ${first.name} و ${second.name} (${first.totalScore} نقطة، ${first.progressSteps} خطوة تقدم).`;
+    state.lastAnnouncementDarija = drawMsgDarija;
+    state.lastAnnouncementMSA = drawMsgMSA;
+    state.history.unshift({
+      id: `${Date.now()}-draw`,
+      timestamp: Date.now(),
+      color: first.colors[0] || 'blue',
+      playerName: 'الحكم',
+      textDarija: drawMsgDarija,
+      textMSA: drawMsgMSA,
+      type: 'win',
+    });
+    return { isDraw: true, winnerPlayerId: null, winnerName: state.winnerName, breakdown };
+  }
+
+  state.isDraw = false;
+  state.winReason = 'time_expired';
+  state.winnerPlayerId = first.playerId;
+  state.winnerName = first.name;
+  state.winnerColors = first.colors;
+  state.firstPlacePlayerId = first.playerId;
+  if (second) {
+    state.secondPlacePlayerId = second.playerId;
+  }
+
+  const winMsgDarija = `سالا وقت الماتش! الفائز هو ${first.name} بـ ${first.goalsCount} بيادق فـ الدار، +${first.capturePoints} نقط القتل، و ${first.progressSteps} خطوة تقدم!`;
+  const winMsgMSA = `انتهى وقت المباراة! الفائز هو ${first.name} برصيد ${first.goalsCount} بيادق في النهاية، +${first.capturePoints} نقطة أسر، و ${first.progressSteps} خطوة تقدم!`;
+  state.lastAnnouncementDarija = winMsgDarija;
+  state.lastAnnouncementMSA = winMsgMSA;
+  state.history.unshift({
+    id: `${Date.now()}-time-win`,
+    timestamp: Date.now(),
+    color: first.colors[0] || 'blue',
+    playerName: first.name,
+    textDarija: winMsgDarija,
+    textMSA: winMsgMSA,
+    type: 'win',
+  });
+
+  return {
+    isDraw: false,
+    winnerPlayerId: first.playerId,
+    winnerName: first.name,
+    breakdown,
+  };
+}
+

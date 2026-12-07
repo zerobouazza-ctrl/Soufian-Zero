@@ -1,0 +1,2584 @@
+import React, { useState } from 'react';
+import {
+  X,
+  ArrowLeft,
+  ChevronRight,
+  Trophy,
+  Crown,
+  Users,
+  Shield,
+  Star,
+  Flame,
+  Volume2,
+  VolumeX,
+  Bell,
+  Vibrate,
+  Globe,
+  HelpCircle,
+  Info,
+  LogOut,
+  Play,
+  RotateCcw,
+  Check,
+  Copy,
+  Plus,
+  Coins,
+  Gem,
+  MessageSquare,
+  Mic,
+  MicOff,
+  Sparkles,
+  Send,
+  AlertTriangle,
+  Gift,
+  Calendar,
+  Lock,
+  Share2,
+  Clock,
+  Timer,
+} from 'lucide-react';
+import {
+  GameModeType,
+  GameRoomState,
+  PlayerColor,
+  COLOR_CONFIG,
+  FinishingPlacement,
+  MatchTimeScoreBreakdown,
+} from '../shared/parchisiEngine';
+import { TableTierId, TABLE_TIERS, TableTierConfig } from '../shared/tableTiers';
+import { soundFX } from '../utils/soundSynthesizer';
+import { VoiceChatBar, RoomVoiceChatController } from './VoiceChatBar';
+import { buildShareableGameUrl } from '../utils/shareLink';
+
+// -------------------------------------------------------------
+// Shared Moroccan Ornaments & Headers
+// -------------------------------------------------------------
+export const MoroccanFrameCorner: React.FC<{ position: 'tl' | 'tr' | 'bl' | 'br' }> = ({ position }) => {
+  const classes = {
+    tl: 'top-1 left-1',
+    tr: 'top-1 right-1 -scale-x-100',
+    bl: 'bottom-1 left-1 -scale-y-100',
+    br: 'bottom-1 right-1 -scale-100',
+  }[position];
+
+  return (
+    <div className={`absolute ${classes} w-5 h-5 pointer-events-none opacity-80 z-20`}>
+      <svg viewBox="0 0 24 24" fill="none" className="w-full h-full text-amber-400">
+        <path d="M2 2 H14 C14 2 8 8 8 14 V20" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+        <circle cx="5" cy="5" r="2" fill="currentColor" />
+      </svg>
+    </div>
+  );
+};
+
+export const MoroccanBackButton: React.FC<{ onClick: () => void; title?: string }> = ({ onClick, title = 'Retour' }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-gradient-to-b from-[#FDE047] via-[#D97706] to-[#78350F] p-0.5 shadow-[0_4px_12px_rgba(0,0,0,0.6)] hover:scale-105 active:scale-95 transition-transform cursor-pointer shrink-0"
+    title={title}
+  >
+    <div className="w-full h-full rounded-full bg-[#1e0a33] flex items-center justify-center text-amber-300">
+      <ArrowLeft className="w-4 h-4 rtl:rotate-180 stroke-[2.5]" />
+    </div>
+  </button>
+);
+
+// =============================================================
+// SCREEN 2: GAME MODES VIEW (Choisir un mode de jeu)
+// Matches Image 2 reference: 4 stacked horizontal cards with 3D gold warriors
+// =============================================================
+interface GameModesViewProps {
+  isOpen: boolean;
+  onClose: () => void;
+  onSelectMode: (modeType: GameModeType, modePlayers: 2 | 3 | 4) => void;
+  onJoinByRoomCode?: (rawCode: string) => Promise<{
+    ok: boolean;
+    statusType: 'invalid' | 'full' | 'error' | 'success';
+    message: string;
+  }>;
+  lang: 'darija' | 'msa' | 'fr';
+  playerCoins?: number;
+  playerGems?: number;
+  playerLevel?: number;
+}
+
+export const GameModesView: React.FC<GameModesViewProps> = ({
+  isOpen,
+  onClose,
+  onSelectMode,
+  onJoinByRoomCode,
+  lang,
+  playerCoins = 12500,
+  playerGems = 540,
+  playerLevel = 12,
+}) => {
+  const [roomCodeInput, setRoomCodeInput] = useState('');
+  const [joiningRoom, setJoiningRoom] = useState(false);
+  const [joinFeedback, setJoinFeedback] = useState<{
+    statusType: 'invalid' | 'full' | 'error' | 'success';
+    message: string;
+  } | null>(null);
+
+  if (!isOpen) return null;
+
+  const normalizeCodeInput = (raw: string): string => {
+    const trimmed = raw.trim();
+    const match = trimmed.match(/[?&](?:room|code)=([A-Za-z0-9]+)/i);
+    if (match && match[1]) {
+      return match[1].trim().toUpperCase().slice(0, 8);
+    }
+    return trimmed.replace(/\s+/g, '').toUpperCase().slice(0, 8);
+  };
+
+  const handleJoinRoomSubmit = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!onJoinByRoomCode || joiningRoom) return;
+    const normalized = normalizeCodeInput(roomCodeInput);
+    setRoomCodeInput(normalized);
+    if (!normalized) {
+      setJoinFeedback({
+        statusType: 'invalid',
+        message: 'يرجى إدخال كود الغرفة أولاً (مثال: A7F3K).',
+      });
+      return;
+    }
+    setJoiningRoom(true);
+    setJoinFeedback(null);
+    try {
+      const res = await onJoinByRoomCode(normalized);
+      setJoinFeedback({
+        statusType: res.statusType,
+        message: res.message,
+      });
+      if (res.ok) {
+        setRoomCodeInput('');
+      }
+    } catch {
+      setJoinFeedback({
+        statusType: 'error',
+        message: 'حدث خطأ في الاتصال بالخادم. يرجى المحاولة مرة أخرى.',
+      });
+    } finally {
+      setJoiningRoom(false);
+    }
+  };
+
+  const modes: Array<{
+    id: GameModeType;
+    modePlayers: 2 | 3 | 4;
+    title: string;
+    subtitle: string;
+    subtextExtra?: string;
+    artworkType: 'duel' | 'vs' | 'assassin' | 'circle';
+  }> = [
+    {
+      id: '1v1_classic',
+      modePlayers: 2,
+      title: '1v1',
+      subtitle: '1 contre 1',
+      artworkType: 'duel',
+    },
+    {
+      id: '2v2_team',
+      modePlayers: 4,
+      title: '2v2',
+      subtitle: '2 contre 2',
+      artworkType: 'vs',
+    },
+    {
+      id: '3p_guard',
+      modePlayers: 3,
+      title: '3+L3ASSAS',
+      subtitle: '3 joueurs + L3ASSAS',
+      artworkType: 'assassin',
+    },
+    {
+      id: '4p_ffa',
+      modePlayers: 4,
+      title: '4 PLAYERS',
+      subtitle: '— 4 joueurs —',
+      subtextExtra: 'Chacun pour soi',
+      artworkType: 'circle',
+    },
+  ];
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/90 backdrop-blur-md animate-in fade-in duration-200">
+      <div className="relative w-full max-w-md bg-gradient-to-b from-[#280c42] via-[#1c0730] to-[#0d0217] border-2 border-amber-400/90 rounded-3xl shadow-[0_25px_70px_rgba(0,0,0,0.98)] overflow-hidden flex flex-col max-h-[94vh]">
+        <MoroccanFrameCorner position="tl" />
+        <MoroccanFrameCorner position="tr" />
+        <MoroccanFrameCorner position="bl" />
+        <MoroccanFrameCorner position="br" />
+
+        {/* Top Header (Matching Image 2 Reference) */}
+        <div className="relative p-3.5 sm:p-4 border-b border-amber-500/40 bg-gradient-to-r from-[#1f0a33] via-[#310f4f] to-[#1f0a33] flex items-center justify-between">
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-gradient-to-b from-[#FDE047] via-[#D97706] to-[#78350F] p-0.5 shadow-[0_4px_12px_rgba(0,0,0,0.6)] hover:scale-105 active:scale-95 transition-transform cursor-pointer"
+            title="Retour"
+          >
+            <div className="w-full h-full rounded-full bg-[#1e0a33] flex items-center justify-center text-amber-300">
+              <ArrowLeft className="w-4 h-4 rtl:rotate-180 stroke-[2.5]" />
+            </div>
+          </button>
+
+          <h2 className="text-base sm:text-lg font-black text-transparent bg-clip-text bg-gradient-to-b from-[#FFFBEB] via-[#FDE047] to-[#D97706] font-display tracking-wide drop-shadow text-center">
+            {lang === 'fr' ? 'Choisir un mode de jeu' : 'Choisir un mode de jeu'}
+          </h2>
+
+          <div className="w-9 sm:w-10" />
+        </div>
+
+        {/* 4 Stacked Horizontal Mode Cards + Direct Join by Room Code */}
+        <div className="p-3 sm:p-4 overflow-y-auto flex flex-col gap-3 sm:gap-3.5">
+          {onJoinByRoomCode && (
+            <div
+              dir="rtl"
+              className="w-full rounded-2xl bg-gradient-to-b from-[#2b0c46] via-[#1c0730] to-[#120320] border-2 border-amber-400/90 p-3 shadow-[0_10px_28px_rgba(0,0,0,0.85)]"
+            >
+              <div className="flex items-center justify-between mb-2">
+                <h3 className="text-sm sm:text-base font-black text-amber-300 font-display">
+                  دخول لغرفة
+                </h3>
+                <span className="text-[10px] font-bold text-amber-200/80">
+                  عندك كود من صديقك؟
+                </span>
+              </div>
+              <form onSubmit={handleJoinRoomSubmit} className="flex flex-col gap-2">
+                <label
+                  htmlFor="modes-room-code-input"
+                  className="text-xs font-extrabold text-amber-100 block text-right"
+                >
+                  دخل كود الغرفة
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    id="modes-room-code-input"
+                    type="text"
+                    dir="ltr"
+                    value={roomCodeInput}
+                    onChange={(e) => {
+                      setRoomCodeInput(normalizeCodeInput(e.target.value));
+                      if (joinFeedback) setJoinFeedback(null);
+                    }}
+                    onPaste={(e) => {
+                      const pasted = e.clipboardData?.getData('text') || '';
+                      if (pasted) {
+                        e.preventDefault();
+                        setRoomCodeInput(normalizeCodeInput(pasted));
+                        if (joinFeedback) setJoinFeedback(null);
+                      }
+                    }}
+                    placeholder="A7F3K"
+                    maxLength={8}
+                    autoComplete="off"
+                    autoCapitalize="characters"
+                    spellCheck={false}
+                    className="flex-1 h-10 px-3 rounded-xl bg-[#0e0318] border-2 border-amber-400/70 focus:border-amber-300 focus:outline-none text-amber-200 font-mono font-black text-base tracking-[0.22em] text-center uppercase placeholder:text-amber-200/30"
+                  />
+                  <button
+                    type="submit"
+                    disabled={joiningRoom}
+                    className="h-10 px-5 rounded-xl bg-gradient-to-b from-[#FDE047] via-[#EAB308] to-[#B45309] text-slate-950 font-black text-sm font-display border border-[#FEF08A] shadow cursor-pointer disabled:opacity-60 shrink-0"
+                  >
+                    {joiningRoom ? 'جاري الدخول...' : 'دخول'}
+                  </button>
+                </div>
+                {joinFeedback && (
+                  <div
+                    role="alert"
+                    className={`mt-1 px-2.5 py-1.5 rounded-xl border text-xs font-bold text-right ${
+                      joinFeedback.statusType === 'success'
+                        ? 'bg-emerald-950/90 border-emerald-400/80 text-emerald-200'
+                        : joinFeedback.statusType === 'full'
+                        ? 'bg-amber-950/90 border-amber-400/80 text-amber-200'
+                        : 'bg-red-950/90 border-red-400/80 text-red-200'
+                    }`}
+                  >
+                    {joinFeedback.message}
+                  </div>
+                )}
+              </form>
+            </div>
+          )}
+
+          {modes.map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => {
+                soundFX.playCardDraw();
+                onSelectMode(m.id, m.modePlayers);
+              }}
+              className="group relative w-full rounded-2xl p-0.5 bg-gradient-to-b from-amber-300 via-amber-500 to-amber-700 shadow-[0_6px_20px_rgba(0,0,0,0.8)] hover:shadow-[0_8px_25px_rgba(245,158,11,0.4)] transition-all transform hover:scale-[1.02] active:scale-98 cursor-pointer overflow-hidden"
+            >
+              <div className="w-full h-full rounded-[14px] bg-gradient-to-r from-[#200a36] via-[#2c0e47] to-[#1d0830] p-3 flex items-center justify-between border border-amber-400/40 relative">
+                {/* 4 Moroccan Filigree Corner Accents inside card */}
+                <span className="absolute top-1 left-1 text-[8px] text-amber-400/60 font-serif">❧</span>
+                <span className="absolute top-1 right-1 text-[8px] text-amber-400/60 font-serif">☙</span>
+                <span className="absolute bottom-1 left-1 text-[8px] text-amber-400/60 font-serif">❧</span>
+                <span className="absolute bottom-1 right-1 text-[8px] text-amber-400/60 font-serif">☙</span>
+
+                {/* Left Side: 3D Golden Warrior Artwork */}
+                <div className="relative w-24 sm:w-28 h-16 sm:h-18 flex items-center justify-center shrink-0">
+                  {m.artworkType === 'duel' && (
+                    <div className="relative flex items-center justify-center">
+                      <div className="text-3xl sm:text-4xl filter drop-shadow-[0_4px_8px_rgba(245,158,11,0.6)]">
+                        ⚔️
+                      </div>
+                      <span className="absolute -left-1 text-2xl filter drop-shadow">🛡️</span>
+                      <span className="absolute -right-1 text-2xl filter drop-shadow">🤺</span>
+                    </div>
+                  )}
+
+                  {m.artworkType === 'vs' && (
+                    <div className="relative flex items-center justify-center gap-1">
+                      <span className="text-2xl filter drop-shadow">🥷</span>
+                      <span className="text-xs font-black text-amber-300 px-1 py-0.5 rounded bg-amber-950/80 border border-amber-500 font-mono">
+                        Vs
+                      </span>
+                      <span className="text-2xl filter drop-shadow">💂</span>
+                    </div>
+                  )}
+
+                  {m.artworkType === 'assassin' && (
+                    <div className="relative flex items-center justify-center gap-1">
+                      <span className="text-xl opacity-80">👥</span>
+                      <span className="text-xs text-amber-400 font-black">+</span>
+                      <span className="text-3xl filter drop-shadow-[0_2px_8px_rgba(234,179,8,0.7)]">
+                        🥷
+                      </span>
+                    </div>
+                  )}
+
+                  {m.artworkType === 'circle' && (
+                    <div className="relative flex items-center justify-center">
+                      <div className="grid grid-cols-2 gap-1 text-base">
+                        <span>💂</span>
+                        <span>👑</span>
+                        <span>⚔️</span>
+                        <span>🛡️</span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Right Side: Title & Subtitle with Gold Chevron */}
+                <div className="flex-1 flex items-center justify-between pl-3 pr-1 text-left rtl:text-right">
+                  <div className="flex flex-col">
+                    <span className="text-xl sm:text-2xl font-black text-transparent bg-clip-text bg-gradient-to-b from-[#FFFBEB] via-[#FDE047] to-[#D97706] font-display tracking-wider drop-shadow leading-tight">
+                      {m.title}
+                    </span>
+                    <span className="text-xs sm:text-sm font-bold text-amber-200/90 drop-shadow-sm mt-0.5">
+                      {m.subtitle}
+                    </span>
+                    {m.subtextExtra && (
+                      <span className="text-[10px] text-amber-300/80 font-medium">
+                        {m.subtextExtra}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Golden Chevron '>' (Matching Image 2 Reference) */}
+                  <div className="w-8 h-8 rounded-full bg-amber-500/15 border border-amber-400/40 flex items-center justify-center text-amber-300 group-hover:translate-x-1 rtl:group-hover:-translate-x-1 transition-transform shrink-0">
+                    <ChevronRight className="w-5 h-5 stroke-[2.5]" />
+                  </div>
+                </div>
+              </div>
+            </button>
+          ))}
+        </div>
+
+        {/* Bottom Footer Balance (Matching Image 2 Reference: Level, Coins, Diamonds) */}
+        <div className="p-3 border-t border-amber-500/40 bg-gradient-to-r from-[#170526] via-[#240a3b] to-[#170526] flex items-center justify-around text-xs font-black">
+          {/* Level Circle Badge */}
+          <div className="flex items-center gap-2">
+            <div className="w-6 h-6 rounded-full bg-gradient-to-b from-[#FDE047] to-[#B45309] text-slate-950 font-black text-[11px] flex items-center justify-center shadow">
+              {playerLevel}
+            </div>
+            <span className="text-amber-300 font-mono text-sm">
+              {playerCoins.toLocaleString()}
+            </span>
+          </div>
+
+          {/* Gilded Decorative Diamond Divider */}
+          <span className="text-amber-500 text-xs">◈</span>
+
+          {/* Gems / Diamonds */}
+          <div className="flex items-center gap-1.5">
+            <span className="text-sm">💎</span>
+            <span className="text-amber-200 font-mono text-sm">
+              {playerGems.toLocaleString()}
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// =============================================================
+// SCREEN 4: SALON DE JEU / ROOM LOBBY VIEW
+// =============================================================
+interface RoomLobbyViewProps {
+  isOpen: boolean;
+  roomCode: string;
+  gameModeType: GameModeType;
+  tableTier: TableTierId;
+  players: Array<{
+    playerId: string;
+    name: string;
+    avatar?: string;
+    isHost?: boolean;
+    isBot?: boolean;
+    isReady?: boolean;
+    connected?: boolean;
+    assignedColors?: PlayerColor[];
+  }>;
+  myPlayerId: string;
+  isHost: boolean;
+  turnDurationSeconds?: number;
+  onUpdateTurnDuration?: (durationSeconds: 15 | 30) => void;
+  matchDurationSeconds?: number | null;
+  onUpdateMatchTime?: (durationSeconds: number | null) => void;
+  onConfirmMatchReady?: (isReady: boolean) => void;
+  onPickColor?: (color: PlayerColor) => void;
+  onStartMatch: () => void;
+  onInviteFriends: () => void;
+  onShareGame?: () => void;
+  voiceController?: RoomVoiceChatController;
+  onOpenChat: () => void;
+  onClose: () => void;
+  lang: 'darija' | 'msa' | 'fr';
+}
+
+const LOBBY_PAWN_OPTIONS: Array<{
+  color: PlayerColor;
+  image: string;
+  labelFr: string;
+  labelAr: string;
+  borderClass: string;
+  bgActiveClass: string;
+  badgeClass: string;
+}> = [
+  {
+    color: 'yellow',
+    image: '/assets/aistudio/pawn_yellow_tangier.png',
+    labelFr: 'Jaune',
+    labelAr: 'أصفر',
+    borderClass: 'border-yellow-400',
+    bgActiveClass: 'from-yellow-500/30 via-amber-900/40 to-[#1a062b] ring-2 ring-yellow-400 shadow-[0_0_18px_rgba(250,204,21,0.45)]',
+    badgeClass: 'bg-yellow-400 text-slate-950',
+  },
+  {
+    color: 'red',
+    image: '/assets/aistudio/pawn_red_tangier.png',
+    labelFr: 'Rouge',
+    labelAr: 'أحمر',
+    borderClass: 'border-red-500',
+    bgActiveClass: 'from-red-500/30 via-red-950/40 to-[#1a062b] ring-2 ring-red-400 shadow-[0_0_18px_rgba(239,68,68,0.45)]',
+    badgeClass: 'bg-red-500 text-white',
+  },
+  {
+    color: 'green',
+    image: '/assets/aistudio/pawn_green_tangier.png',
+    labelFr: 'Vert',
+    labelAr: 'أخضر',
+    borderClass: 'border-emerald-400',
+    bgActiveClass: 'from-emerald-500/30 via-emerald-950/40 to-[#1a062b] ring-2 ring-emerald-400 shadow-[0_0_18px_rgba(16,185,129,0.45)]',
+    badgeClass: 'bg-emerald-500 text-slate-950',
+  },
+  {
+    color: 'blue',
+    image: '/assets/aistudio/pawn_blue_tangier.png',
+    labelFr: 'Bleu',
+    labelAr: 'أزرق',
+    borderClass: 'border-blue-400',
+    bgActiveClass: 'from-blue-500/30 via-blue-950/40 to-[#1a062b] ring-2 ring-blue-400 shadow-[0_0_18px_rgba(59,130,246,0.45)]',
+    badgeClass: 'bg-blue-500 text-white',
+  },
+];
+
+export const RoomLobbyView: React.FC<RoomLobbyViewProps> = ({
+  isOpen,
+  roomCode,
+  gameModeType,
+  tableTier,
+  players,
+  myPlayerId,
+  isHost,
+  turnDurationSeconds = 30,
+  onUpdateTurnDuration,
+  matchDurationSeconds = 600,
+  onUpdateMatchTime,
+  onConfirmMatchReady,
+  onPickColor,
+  onStartMatch,
+  onInviteFriends,
+  onShareGame,
+  voiceController,
+  onOpenChat,
+  onClose,
+  lang,
+}) => {
+  const [copied, setCopied] = useState(false);
+  const [customMinutesInput, setCustomMinutesInput] = useState('');
+  if (!isOpen) return null;
+
+  const tier = TABLE_TIERS.find((t) => t.id === tableTier) || TABLE_TIERS[0];
+  const maxSlots = gameModeType === '1v1_classic' ? 2 : 4;
+  const slots = Array.from({ length: maxSlots }, (_, i) => players[i] || null);
+  const myPlayer = players.find((p) => p.playerId === myPlayerId);
+  const myColors = myPlayer?.assignedColors || [];
+  const is1v1Lobby = gameModeType === '1v1_classic';
+  const humanGuests = players.filter((p) => !p.isHost && !p.isBot);
+  const allHumanGuestsReady =
+    !is1v1Lobby || humanGuests.length === 0 || humanGuests.every((p) => Boolean(p.isReady));
+
+  const formatDurationLabel = (durationSec: number | null | undefined) => {
+    if (durationSec === null || durationSec === undefined || durationSec <= 0) {
+      return 'بدون وقت محدد';
+    }
+    if (durationSec < 60) {
+      return durationSec <= 10 ? `${durationSec} ثواني` : `${durationSec} ثانية`;
+    }
+    const mins = Math.round(durationSec / 60);
+    if (mins === 1) return 'دقيقة واحدة';
+    if (mins === 2) return 'دقيقتان';
+    if (mins >= 3 && mins <= 10) return `${mins} دقائق`;
+    return `${mins} دقيقة`;
+  };
+
+  const handleCopyCode = () => {
+    navigator.clipboard?.writeText(roomCode);
+    setCopied(true);
+    soundFX.playSafeSquareChime();
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handleShareRoomLink = () => {
+    soundFX.playSafeSquareChime();
+    if (onShareGame) {
+      onShareGame();
+      return;
+    }
+    const inviteUrl = buildShareableGameUrl(roomCode);
+    navigator.clipboard?.writeText(inviteUrl);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/90 backdrop-blur-md animate-in fade-in duration-200">
+      <div className="relative w-full max-w-md bg-gradient-to-b from-[#240c3b] via-[#180629] to-[#0d0217] border-2 border-amber-400/90 rounded-3xl shadow-[0_25px_70px_rgba(0,0,0,0.98)] overflow-hidden flex flex-col max-h-[94vh]">
+        <MoroccanFrameCorner position="tl" />
+        <MoroccanFrameCorner position="tr" />
+        <MoroccanFrameCorner position="bl" />
+        <MoroccanFrameCorner position="br" />
+
+        {/* Top Header (Matching Image 4 Reference) */}
+        <div className="relative p-3.5 sm:p-4 border-b border-amber-500/40 bg-gradient-to-r from-[#1f0a33] via-[#310f4f] to-[#1f0a33] flex items-center justify-between">
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-gradient-to-b from-[#FDE047] via-[#D97706] to-[#78350F] p-0.5 shadow-[0_4px_12px_rgba(0,0,0,0.6)] hover:scale-105 active:scale-95 transition-transform cursor-pointer"
+            title="Retour"
+          >
+            <div className="w-full h-full rounded-full bg-[#1e0a33] flex items-center justify-center text-amber-300">
+              <ArrowLeft className="w-4 h-4 rtl:rotate-180 stroke-[2.5]" />
+            </div>
+          </button>
+
+          <div className="text-center">
+            <h3 className="text-base sm:text-lg font-black text-transparent bg-clip-text bg-gradient-to-b from-[#FFFBEB] via-[#FDE047] to-[#D97706] font-display tracking-wide">
+              {lang === 'fr' ? 'Salon de jeu' : 'صالون اللعبة'}
+            </h3>
+            <p className="text-[11px] font-bold text-amber-200/90">
+              {gameModeType === '1v1_classic' ? '1 contre 1' : gameModeType === '2v2_team' ? '2 contre 2' : gameModeType === '3p_guard' ? '3+L3ASSAS' : '4 Joueurs'} • {tier.name}
+            </p>
+          </div>
+
+          <div className="w-9 sm:w-10 flex items-center justify-end">
+            <span className="text-amber-400 text-lg">🪙</span>
+          </div>
+        </div>
+
+        {/* Room Code Card (Matching Image 4 Reference) */}
+        <div className="p-4 sm:p-5 flex flex-col gap-3.5 overflow-y-auto">
+          <div className="p-3 sm:p-3.5 rounded-2xl bg-gradient-to-b from-[#25093e] to-[#160527] border border-amber-400/80 flex flex-col items-center justify-center text-center shadow-[inset_0_2px_8px_rgba(0,0,0,0.6)] relative">
+            <span className="text-[10px] font-black text-amber-200/90 uppercase tracking-widest">
+              {lang === 'fr' ? 'Code de la salle' : 'كود الغرفة'}
+            </span>
+            <div className="flex items-center gap-2.5 my-1">
+              <span className="text-2xl sm:text-3xl font-mono font-black text-transparent bg-clip-text bg-gradient-to-b from-[#FFFBEB] via-[#FDE047] to-[#D97706] tracking-[0.25em]">
+                {roomCode}
+              </span>
+              <button
+                type="button"
+                onClick={handleCopyCode}
+                className="p-2 rounded-xl bg-gradient-to-b from-[#FDE047] to-[#B45309] text-slate-950 font-black shadow hover:scale-105 active:scale-95 transition-transform cursor-pointer"
+                title="نسخ كود الغرفة"
+              >
+                {copied ? <Check className="w-4 h-4 stroke-[3]" /> : <Copy className="w-4 h-4 stroke-[2.5]" />}
+              </button>
+              <button
+                type="button"
+                onClick={handleShareRoomLink}
+                className="py-2 px-3 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:brightness-110 text-white font-black text-xs flex items-center gap-1.5 border border-emerald-200/80 shadow cursor-pointer active:scale-95 transition-transform"
+                title="شارك اللعبة ورابط الغرفة"
+              >
+                <Share2 className="w-3.5 h-3.5 stroke-[2.5]" />
+                <span>شارك اللعبة</span>
+              </button>
+            </div>
+            <span className="text-[10px] text-amber-200/70 font-medium">
+              {copied
+                ? (lang === 'fr' ? 'Code copié avec succès !' : 'تم نسخ الكود بنجاح!')
+                : (lang === 'fr' ? 'Partage ce code pour inviter des joueurs' : 'شارك كود أو رابط الغرفة لدعوة أصدقائك')}
+            </span>
+          </div>
+
+          {/* Direct Voice Chat ("دخل للهضرة") inside the Room Lobby */}
+          {voiceController && (
+            <VoiceChatBar
+              controller={voiceController}
+              players={players as any}
+              playerId={myPlayerId}
+            />
+          )}
+
+          {/* Pawn Color Selection (4 Original Tangier Pawn Choices) */}
+          <div className="p-3 rounded-2xl bg-gradient-to-b from-[#220839] to-[#140423] border border-amber-400/60 shadow-inner">
+            <div className="flex items-center justify-between mb-2 px-0.5">
+              <span className="text-xs font-black text-amber-300 font-display">
+                {gameModeType === '1v1_classic'
+                  ? lang === 'fr'
+                    ? 'Équipe (4 Bleus + 4 Jaunes vs 4 Rouges + 4 Verts)'
+                    : 'توزيع البيادق (4 أزرق + 4 أصفر ضد 4 أحمر + 4 أخضر)'
+                  : lang === 'fr'
+                  ? 'Choisissez votre couleur de pion'
+                  : 'اختر لون البيدق الخاص بك'}
+              </span>
+              <span className="text-[10px] font-bold text-sky-300/90">
+                {lang === 'fr' ? 'Départ: Bleu 🔵' : 'البداية دائماً: الأزرق 🔵'}
+              </span>
+            </div>
+            <div className="grid grid-cols-4 gap-2">
+              {LOBBY_PAWN_OPTIONS.map((opt) => {
+                const owner = players.find(
+                  (pl) => !pl.isBot && pl.assignedColors?.includes(opt.color)
+                );
+                const isSelectedByMe = myColors.includes(opt.color);
+                const isTakenByOther = Boolean(owner && owner.playerId !== myPlayerId);
+
+                return (
+                  <button
+                    key={opt.color}
+                    type="button"
+                    disabled={isTakenByOther}
+                    onClick={() => {
+                      if (!isTakenByOther && onPickColor) {
+                        soundFX.playSafeSquareChime();
+                        onPickColor(opt.color);
+                      }
+                    }}
+                    className={`relative p-2 rounded-xl border transition-all flex flex-col items-center justify-center gap-1 ${
+                      isSelectedByMe
+                        ? `bg-gradient-to-b ${opt.bgActiveClass} ${opt.borderClass} scale-[1.03] cursor-pointer`
+                        : isTakenByOther
+                        ? 'bg-slate-950/70 border-slate-700/60 opacity-50 cursor-not-allowed'
+                        : 'bg-[#1a062b]/90 hover:bg-[#280b42] border-amber-500/40 hover:border-amber-400 cursor-pointer active:scale-95'
+                    }`}
+                  >
+                    <div className="w-10 h-10 sm:w-11 sm:h-11 flex items-center justify-center relative">
+                      <img
+                        src={opt.image}
+                        alt={opt.labelFr}
+                        className="w-full h-full object-contain drop-shadow-[0_4px_8px_rgba(0,0,0,0.85)]"
+                      />
+                      {isSelectedByMe && (
+                        <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-emerald-500 text-slate-950 flex items-center justify-center border border-white shadow">
+                          <Check className="w-2.5 h-2.5 stroke-[3.5]" />
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-[11px] font-black text-white">
+                      {lang === 'fr' ? opt.labelFr : opt.labelAr}
+                    </span>
+                    <span
+                      className={`text-[9px] font-extrabold px-1.5 py-0.5 rounded-full truncate max-w-full ${
+                        isSelectedByMe
+                          ? opt.badgeClass
+                          : isTakenByOther
+                          ? 'bg-slate-800 text-slate-300'
+                          : 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30'
+                      }`}
+                    >
+                      {isSelectedByMe
+                        ? lang === 'fr'
+                          ? 'Choisi'
+                          : 'مختار'
+                        : isTakenByOther
+                        ? owner?.name || (lang === 'fr' ? 'Réservé' : 'محجوز')
+                        : lang === 'fr'
+                        ? 'Disponible'
+                        : 'متاح'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Pre-Game Individual Per-Turn Timer Selection (15s or 30s per turn) */}
+          <div
+            dir="rtl"
+            data-testid="turn-timer-settings-section"
+            className="p-3 rounded-2xl bg-gradient-to-b from-[#23093c] to-[#150425] border border-amber-400/80 shadow-inner flex flex-col gap-2.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <Timer className="w-4 h-4 text-amber-400 shrink-0" />
+                <span className="text-xs sm:text-sm font-black text-amber-300 font-display">
+                  وقت كل دور (مدة التفكير)
+                </span>
+              </div>
+              <span
+                data-testid="selected-turn-timer-badge"
+                className="px-2.5 py-0.5 rounded-full bg-amber-500/25 border border-amber-400/60 text-amber-200 text-[11px] font-black"
+              >
+                {turnDurationSeconds === 15 ? '15 ثانية لكل دور ⚡' : '30 ثانية لكل دور ⏱️'}
+              </span>
+            </div>
+
+            <p className="text-[10px] text-amber-200/80 leading-relaxed">
+              الوقت المحدد ينطبق على كل حركة لكل لاعب في الغرفة، ويعود للعد التنازلي عند انتقال الدور للاعب التالي.
+            </p>
+
+            {isHost ? (
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  data-testid="turn-timer-option-15"
+                  onClick={() => {
+                    soundFX.playSafeSquareChime();
+                    onUpdateTurnDuration?.(15);
+                  }}
+                  className={`py-2.5 px-3 rounded-xl border text-xs font-black transition-all flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+                    turnDurationSeconds === 15
+                      ? 'bg-gradient-to-b from-amber-400 via-yellow-400 to-amber-600 text-slate-950 border-yellow-200 shadow-[0_0_15px_rgba(245,158,11,0.6)] scale-[1.02] ring-2 ring-amber-300'
+                      : 'bg-[#1a052d]/90 hover:bg-[#270a42] text-amber-200 border-amber-500/40'
+                  }`}
+                >
+                  <span className="text-sm font-black">15 ثانية لكل دور</span>
+                  <span className={`text-[10px] ${turnDurationSeconds === 15 ? 'text-slate-900 font-extrabold' : 'text-amber-300/70 font-medium'}`}>
+                    لعب سريع وحماسي ⚡
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="turn-timer-option-30"
+                  onClick={() => {
+                    soundFX.playSafeSquareChime();
+                    onUpdateTurnDuration?.(30);
+                  }}
+                  className={`py-2.5 px-3 rounded-xl border text-xs font-black transition-all flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+                    turnDurationSeconds === 30 || (!turnDurationSeconds && turnDurationSeconds !== 15)
+                      ? 'bg-gradient-to-b from-amber-400 via-yellow-400 to-amber-600 text-slate-950 border-yellow-200 shadow-[0_0_15px_rgba(245,158,11,0.6)] scale-[1.02] ring-2 ring-amber-300'
+                      : 'bg-[#1a052d]/90 hover:bg-[#270a42] text-amber-200 border-amber-500/40'
+                  }`}
+                >
+                  <span className="text-sm font-black">30 ثانية لكل دور</span>
+                  <span className={`text-[10px] ${turnDurationSeconds !== 15 ? 'text-slate-900 font-extrabold' : 'text-amber-300/70 font-medium'}`}>
+                    الوقت القياسي الأصيل ⏱️
+                  </span>
+                </button>
+              </div>
+            ) : (
+              <div className="p-2.5 rounded-xl bg-slate-950/70 border border-amber-500/30 text-center">
+                <span className="text-xs font-black text-amber-200 block">
+                  مدة الدور المحددة من المضيف: {turnDurationSeconds === 15 ? '15 ثانية لكل دور ⚡' : '30 ثانية لكل دور ⏱️'}
+                </span>
+                <span className="text-[10px] text-amber-300/70 font-medium">
+                  يطبق هذا الوقت على جميع اللاعبين والضيوف بالتساوي
+                </span>
+              </div>
+            )}
+          </div>
+
+          {/* Pre-Game Match Time Settings ("إعدادات وقت اللعب") - Exclusive to 1v1 Mode */}
+          {is1v1Lobby && (
+          <div
+            dir="rtl"
+            data-testid="match-time-settings-section"
+            className="p-3 rounded-2xl bg-gradient-to-b from-[#23093c] to-[#150425] border border-amber-400/70 shadow-inner flex flex-col gap-2.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <Clock className="w-4 h-4 text-amber-400 shrink-0" />
+                <span className="text-xs sm:text-sm font-black text-amber-300 font-display">
+                  إعدادات وقت اللعب
+                </span>
+              </div>
+              <span
+                data-testid="selected-match-duration-badge"
+                className="px-2.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/60 text-amber-200 text-[11px] font-black"
+              >
+                الوقت المختار: {formatDurationLabel(matchDurationSeconds)}
+              </span>
+            </div>
+
+            {isHost ? (
+              <>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {[
+                    { label: '10 ثواني', seconds: 10 },
+                    { label: '15 ثانية', seconds: 15 },
+                    { label: '30 ثانية', seconds: 30 },
+                    { label: '5 دقائق', seconds: 300 },
+                    { label: '10 دقائق', seconds: 600 },
+                    { label: '15 دقيقة', seconds: 900 },
+                    { label: '20 دقيقة', seconds: 1200 },
+                    { label: '30 دقيقة', seconds: 1800 },
+                    { label: 'بدون وقت محدد', seconds: null },
+                  ].map((preset) => {
+                    const isSelected =
+                      preset.seconds === null
+                        ? !matchDurationSeconds || matchDurationSeconds <= 0
+                        : matchDurationSeconds === preset.seconds;
+                    return (
+                      <button
+                        key={String(preset.seconds)}
+                        type="button"
+                        onClick={() => {
+                          soundFX.playSafeSquareChime();
+                          onUpdateMatchTime?.(preset.seconds);
+                        }}
+                        className={`py-2 px-2 rounded-xl border text-[11px] font-black transition-all cursor-pointer ${
+                          isSelected
+                            ? 'bg-gradient-to-b from-amber-400 to-amber-600 text-slate-950 border-yellow-200 shadow-[0_0_12px_rgba(245,158,11,0.5)] scale-[1.02]'
+                            : 'bg-[#1a052d]/90 hover:bg-[#270a42] text-amber-200 border-amber-500/40'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Custom Duration Input in Minutes */}
+                <div className="flex items-center gap-1.5 pt-1">
+                  <input
+                    type="number"
+                    min={1}
+                    max={120}
+                    value={customMinutesInput}
+                    onChange={(e) => setCustomMinutesInput(e.target.value)}
+                    placeholder="وقت مخصص بالدقائق (1 - 120)"
+                    className="flex-1 px-2.5 py-1.5 rounded-xl bg-slate-950/90 border border-amber-500/40 text-amber-100 text-xs font-bold focus:outline-none focus:border-amber-400"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const mins = Number(customMinutesInput);
+                      if (Number.isFinite(mins) && mins >= 1 && mins <= 120) {
+                        soundFX.playSafeSquareChime();
+                        onUpdateMatchTime?.(Math.round(mins * 60));
+                        setCustomMinutesInput('');
+                      }
+                    }}
+                    className="py-1.5 px-3 rounded-xl bg-amber-500/25 hover:bg-amber-500/40 border border-amber-400/60 text-amber-200 text-xs font-black cursor-pointer shrink-0"
+                  >
+                    تحديد مخصص
+                  </button>
+                </div>
+              </>
+            ) : (
+              <p className="text-[11px] text-amber-200/85 font-bold">
+                اختار المضيف مدة المباراة:{' '}
+                <span className="text-amber-300 font-black">
+                  {formatDurationLabel(matchDurationSeconds)}
+                </span>
+                . يرجى تأكيد موافقتك وجاهزيتك لبدء المباراة.
+              </p>
+            )}
+          </div>
+          )}
+
+          {/* Subtitle: Joueurs (1/4) */}
+          <div className="flex items-center justify-between px-1">
+            <span className="text-xs font-black text-amber-300 font-display">
+              {lang === 'fr' ? `Joueurs (${players.length}/${maxSlots})` : `اللاعبون (${players.length}/${maxSlots})`}
+            </span>
+          </div>
+
+          {/* Player Slots with Readiness Status */}
+          <div className="flex flex-col gap-2.5">
+            {slots.map((p, idx) => {
+              if (p) {
+                const isMe = p.playerId === myPlayerId;
+                const playerReady = Boolean(p.isHost || p.isBot || p.isReady);
+                const assignedPawnOptions = (p.assignedColors || [])
+                  .map((c) => LOBBY_PAWN_OPTIONS.find((o) => o.color === c))
+                  .filter(Boolean) as typeof LOBBY_PAWN_OPTIONS;
+                return (
+                  <div
+                    key={p.playerId}
+                    className="p-3 rounded-2xl bg-gradient-to-r from-[#2a0e44] via-[#1d0730] to-[#2a0e44] border border-amber-400/70 flex items-center justify-between shadow-md"
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="relative w-12 h-12 rounded-full border-2 border-amber-400 bg-slate-950 p-0.5 flex items-center justify-center overflow-hidden shadow">
+                        {p.avatar?.startsWith('http') || p.avatar?.startsWith('data:') ? (
+                          <img src={p.avatar} alt="Avatar" className="w-full h-full object-cover rounded-full" />
+                        ) : (
+                          <span className="text-xl">{p.avatar || '👑'}</span>
+                        )}
+                        {p.isHost && (
+                          <span className="absolute -top-1 -right-1 text-xs">👑</span>
+                        )}
+                      </div>
+                      <div className="flex flex-col text-left rtl:text-right">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-sm font-black text-white font-display">
+                            {p.name}
+                          </span>
+                          {isMe && (
+                            <span className="text-[9px] font-black text-emerald-400 bg-emerald-500/20 px-1.5 py-0.2 rounded border border-emerald-400/40">
+                              {lang === 'fr' ? 'VOUS' : 'أنت'}
+                            </span>
+                          )}
+                        </div>
+                        <span
+                          className={`text-[11px] font-bold ${
+                            playerReady ? 'text-emerald-400' : 'text-amber-300 animate-pulse'
+                          }`}
+                        >
+                          {gameModeType === '1v1_classic' && assignedPawnOptions.length === 2
+                            ? `8 بيادق: 4 ${assignedPawnOptions[0].labelAr} + 4 ${assignedPawnOptions[1].labelAr} • ${
+                                playerReady ? 'موافق وجاهز ✓' : 'بانتظار الموافقة...'
+                              }`
+                            : playerReady
+                            ? 'موافق وجاهز ✓'
+                            : 'بانتظار الموافقة على الوقت...'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      {assignedPawnOptions.map((pawnOption) => (
+                        <div
+                          key={pawnOption.color}
+                          className="w-8 h-8 rounded-xl bg-slate-950/80 border border-amber-400/50 p-1 flex items-center justify-center shadow"
+                          title={lang === 'fr' ? pawnOption.labelFr : pawnOption.labelAr}
+                        >
+                          <img
+                            src={pawnOption.image}
+                            alt={pawnOption.labelFr}
+                            className="w-full h-full object-contain"
+                          />
+                        </div>
+                      ))}
+                      <div
+                        className={`w-8 h-8 rounded-full flex items-center justify-center shadow border-2 ${
+                          playerReady
+                            ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                            : 'bg-amber-500/20 border-amber-400 text-amber-300'
+                        }`}
+                      >
+                        {playerReady ? (
+                          <Check className="w-4 h-4 stroke-[3]" />
+                        ) : (
+                          <Clock className="w-4 h-4" />
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              }
+
+              return (
+                <div
+                  key={`empty-${idx}`}
+                  className="p-3 rounded-2xl bg-[#170526]/70 border border-amber-900/50 flex items-center justify-between"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="w-12 h-12 rounded-full border border-slate-700/80 bg-slate-900/80 flex items-center justify-center text-slate-500 text-lg font-bold">
+                      👤
+                    </div>
+                    <div className="flex flex-col text-left rtl:text-right">
+                      <span className="text-sm font-bold text-slate-400 font-display">
+                        {lang === 'fr' ? `Joueur ${idx + 1}` : `لاعب ${idx + 1}`}
+                      </span>
+                      <span className="text-[11px] text-amber-200/50 font-medium">
+                        {lang === 'fr' ? 'En attente...' : 'في انتظار الانضمام...'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={onInviteFriends}
+                    className="py-1.5 px-3 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-400/40 text-xs font-black transition-colors cursor-pointer"
+                  >
+                    {lang === 'fr' ? '+ Inviter' : '+ دعوة'}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Host Start Button or Guest Readiness Confirmation Button */}
+          {isHost ? (
+            <div className="flex flex-col gap-1.5 mt-1">
+              {humanGuests.length > 0 && !allHumanGuestsReady && (
+                <div className="px-3 py-2 rounded-xl bg-amber-950/80 border border-amber-400/70 text-amber-200 text-xs font-bold text-center">
+                  في انتظار موافقة الضيف على إعدادات وقت اللعب ({formatDurationLabel(matchDurationSeconds)}) وتأكيد الجاهزية...
+                </div>
+              )}
+              <button
+                type="button"
+                disabled={humanGuests.length > 0 && !allHumanGuestsReady}
+                onClick={() => {
+                  soundFX.playGoalFanfare();
+                  onStartMatch();
+                }}
+                className="w-full py-4 px-6 rounded-2xl bg-gradient-to-b from-[#FDE047] via-[#EAB308] to-[#B45309] hover:from-[#FEF08A] hover:to-[#CA8A04] disabled:opacity-50 disabled:cursor-not-allowed text-slate-950 font-black text-base sm:text-lg font-display tracking-wider border-2 border-[#FEF08A] shadow-[0_8px_25px_rgba(234,179,8,0.5),inset_0_2px_4px_rgba(255,255,255,0.6)] transition-all transform hover:scale-[1.02] active:scale-95 cursor-pointer"
+              >
+                {humanGuests.length > 0 && !allHumanGuestsReady
+                  ? 'بانتظار موافقة الضيف على الوقت...'
+                  : lang === 'fr'
+                  ? 'Commencer'
+                  : 'ابدأ المباراة'}
+              </button>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-2 mt-1">
+              <button
+                type="button"
+                data-testid="guest-confirm-ready-button"
+                onClick={() => {
+                  soundFX.playSafeSquareChime();
+                  onConfirmMatchReady?.(!myPlayer?.isReady);
+                }}
+                className={`w-full py-3.5 px-4 rounded-2xl font-black text-sm sm:text-base font-display text-center border-2 transition-all cursor-pointer flex items-center justify-center gap-2 ${
+                  myPlayer?.isReady
+                    ? 'bg-gradient-to-r from-emerald-950/90 via-emerald-800/90 to-emerald-950/90 border-emerald-400 text-emerald-200 shadow-[0_6px_20px_rgba(16,185,129,0.3)]'
+                    : 'bg-gradient-to-b from-emerald-400 via-emerald-500 to-emerald-700 border-emerald-200 text-slate-950 shadow-[0_8px_25px_rgba(16,185,129,0.5)] animate-pulse'
+                }`}
+              >
+                <Check className="w-5 h-5 stroke-[3]" />
+                <span>
+                  {myPlayer?.isReady
+                    ? `تم تأكيد الموافقة على الوقت (${formatDurationLabel(matchDurationSeconds)}) ✓ — في انتظار المضيف`
+                    : `تأكيد الموافقة على وقت اللعب (${formatDurationLabel(matchDurationSeconds)}) والجاهزية`}
+                </span>
+              </button>
+            </div>
+          )}
+
+          {/* Bottom 3 Auxiliary Action Buttons (Matching Image 4 Reference: Inviter, Chat, Plus) */}
+          <div className="grid grid-cols-3 gap-3 mt-1">
+            <button
+              type="button"
+              onClick={onInviteFriends}
+              className="py-2.5 rounded-2xl bg-gradient-to-b from-[#2a0e44] to-[#1b072e] hover:from-[#351256] hover:to-[#220a3b] border border-amber-400/60 text-amber-200 text-xs font-bold flex flex-col items-center justify-center gap-1 cursor-pointer transition-transform active:scale-95 shadow"
+            >
+              <Users className="w-5 h-5 text-amber-400" />
+              <span>{lang === 'fr' ? 'Inviter' : 'دعوة'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenChat}
+              className="py-2.5 rounded-2xl bg-gradient-to-b from-[#2a0e44] to-[#1b072e] hover:from-[#351256] hover:to-[#220a3b] border border-amber-400/60 text-amber-200 text-xs font-bold flex flex-col items-center justify-center gap-1 cursor-pointer transition-transform active:scale-95 shadow"
+            >
+              <MessageSquare className="w-5 h-5 text-amber-400" />
+              <span>{lang === 'fr' ? 'Chat' : 'دردشة'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleShareRoomLink}
+              className="py-2.5 rounded-2xl bg-gradient-to-b from-[#2a0e44] to-[#1b072e] hover:from-[#351256] hover:to-[#220a3b] border border-amber-400/60 text-amber-200 text-xs font-bold flex flex-col items-center justify-center gap-1 cursor-pointer transition-transform active:scale-95 shadow"
+            >
+              <Share2 className="w-5 h-5 text-amber-400" />
+              <span>شارك اللعبة</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// =============================================================
+// SCREEN 5: WAITING ROOM / VS SHOWDOWN VIEW
+// Matches Image 5 reference: Kasbah night backdrop, 2/2 joueurs prêts,
+// Soufiane vs Adil with large 3D glowing metallic golden "VS"
+// =============================================================
+interface WaitingRoomViewProps {
+  isOpen: boolean;
+  onClose: () => void;
+  player1: { name: string; avatar?: string };
+  player2: { name: string; avatar?: string };
+  readyCount: number;
+  totalPlayers: number;
+  onProceedToGame: () => void;
+  lang: 'darija' | 'msa' | 'fr';
+}
+
+export const WaitingRoomView: React.FC<WaitingRoomViewProps> = ({
+  isOpen,
+  onClose,
+  player1,
+  player2,
+  readyCount,
+  totalPlayers,
+  onProceedToGame,
+  lang,
+}) => {
+  if (!isOpen) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/90 backdrop-blur-md animate-in fade-in duration-300">
+      <div className="relative w-full max-w-md bg-gradient-to-b from-[#23093b] via-[#160527] to-[#0a0114] border-2 border-amber-400/90 rounded-3xl shadow-[0_25px_80px_rgba(0,0,0,0.98)] overflow-hidden flex flex-col items-center p-6 text-center">
+        <MoroccanFrameCorner position="tl" />
+        <MoroccanFrameCorner position="tr" />
+        <MoroccanFrameCorner position="bl" />
+        <MoroccanFrameCorner position="br" />
+
+        {/* Kasbah Night Atmosphere Watermark */}
+        <div
+          className="absolute inset-0 opacity-20 pointer-events-none bg-cover bg-center mix-blend-screen"
+          style={{ backgroundImage: `url('/assets/aistudio/870733450_1629121265346285_3734640220246527656_n_a56188da.webp')` }}
+        />
+
+        {/* Top Status Pill: En attente des joueurs 2/2 joueurs prêts (Matching Image 5 Reference) */}
+        <div className="relative z-10 px-4 py-1.5 rounded-full bg-gradient-to-r from-emerald-950/80 via-emerald-900/90 to-emerald-950/80 border border-emerald-400/70 text-emerald-300 text-xs sm:text-sm font-bold flex items-center gap-2 shadow-lg mb-4">
+          <Check className="w-4 h-4 stroke-[3] text-emerald-400" />
+          <span>
+            {lang === 'fr'
+              ? `En attente des joueurs • ${readyCount}/${totalPlayers} joueurs prêts`
+              : `في انتظار اللاعبين • ${readyCount}/${totalPlayers} جاهزون`}
+          </span>
+        </div>
+
+        {/* Night Tanger Kasbah Cityscape Silhouette (Matching Image 5 Reference) */}
+        <div className="w-full h-24 my-2 relative overflow-hidden rounded-2xl border border-amber-500/30 bg-[#0f041b] flex items-end justify-center">
+          <div
+            className="w-full h-full bg-cover bg-bottom opacity-70"
+            style={{ backgroundImage: `url('/assets/aistudio/873505045_1805251497181576_6541731258936310799_n_93bc6ce9.webp')` }}
+          />
+        </div>
+
+        {/* VS Showdown Center (Matching Image 5 Reference: Soufiane Prêt vs Adil Prêt) */}
+        <div className="relative z-10 w-full flex items-center justify-around my-4">
+          {/* Player 1 Left (Soufiane) */}
+          <div className="flex flex-col items-center gap-1.5">
+            <div className="relative w-20 h-20 sm:w-24 sm:h-24 rounded-full border-4 border-amber-400 bg-slate-950 p-1 shadow-[0_0_30px_rgba(245,158,11,0.6)]">
+              <div className="w-full h-full rounded-full overflow-hidden flex items-center justify-center text-3xl bg-blue-950">
+                {player1.avatar?.startsWith('http') || player1.avatar?.startsWith('data:') ? (
+                  <img src={player1.avatar} alt="P1" className="w-full h-full object-cover" />
+                ) : (
+                  <span>{player1.avatar || '👑'}</span>
+                )}
+              </div>
+            </div>
+            <span className="text-sm sm:text-base font-black text-white font-display">{player1.name}</span>
+            <span className="text-[10px] font-black text-emerald-400 bg-emerald-500/20 px-2.5 py-0.5 rounded-full border border-emerald-400/50 flex items-center gap-1">
+              <Check className="w-3 h-3 stroke-[3]" />
+              <span>{lang === 'fr' ? 'Prêt' : 'جاهز'}</span>
+            </span>
+          </div>
+
+          {/* Gilded 3D VS Inset (Matching Image 5 Reference) */}
+          <div className="relative flex flex-col items-center justify-center z-20">
+            <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-gradient-to-b from-[#FDE047] via-[#D97706] to-[#78350F] p-1 shadow-[0_0_30px_rgba(245,158,11,0.8)] flex items-center justify-center">
+              <div className="w-full h-full rounded-full bg-[#1b062c] flex items-center justify-center">
+                <span className="text-2xl sm:text-3xl font-black text-transparent bg-clip-text bg-gradient-to-b from-[#FFFBEB] via-[#FDE047] to-[#D97706] italic tracking-tight font-display">
+                  VS
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Player 2 Right (Adil) */}
+          <div className="flex flex-col items-center gap-1.5">
+            <div className="relative w-20 h-20 sm:w-24 sm:h-24 rounded-full border-4 border-amber-400 bg-slate-950 p-1 shadow-[0_0_30px_rgba(245,158,11,0.6)]">
+              <div className="w-full h-full rounded-full overflow-hidden flex items-center justify-center text-3xl bg-blue-950">
+                {player2.avatar?.startsWith('http') || player2.avatar?.startsWith('data:') ? (
+                  <img src={player2.avatar} alt="P2" className="w-full h-full object-cover" />
+                ) : (
+                  <span>{player2.avatar || '🎲'}</span>
+                )}
+              </div>
+            </div>
+            <span className="text-sm sm:text-base font-black text-white font-display">{player2.name}</span>
+            <span className="text-[10px] font-black text-emerald-400 bg-emerald-500/20 px-2.5 py-0.5 rounded-full border border-emerald-400/50 flex items-center gap-1">
+              <Check className="w-3 h-3 stroke-[3]" />
+              <span>{lang === 'fr' ? 'Prêt' : 'جاهز'}</span>
+            </span>
+          </div>
+        </div>
+
+        {/* Bottom Status Prompt (Matching Image 5 Reference) */}
+        <div className="relative z-10 my-3 px-4 py-2 rounded-xl bg-[#1b072e]/80 border border-amber-500/40 text-xs text-amber-200/90 font-medium">
+          {lang === 'fr'
+            ? 'Le jeu va commencer dès que tous les joueurs sont prêts.'
+            : 'ستبدأ المباراة تلقائياً فور تأكيد جاهزية جميع اللاعبين.'}
+        </div>
+
+        {/* Enter Game Button */}
+        <button
+          type="button"
+          onClick={() => {
+            soundFX.playGoalFanfare();
+            onProceedToGame();
+          }}
+          className="relative z-10 w-full max-w-xs py-3.5 px-6 rounded-2xl bg-gradient-to-b from-[#FDE047] via-[#EAB308] to-[#B45309] hover:from-[#FEF08A] hover:to-[#CA8A04] text-slate-950 font-black text-sm font-display tracking-wider border-2 border-[#FEF08A] shadow-[0_6px_20px_rgba(234,179,8,0.5)] hover:scale-105 active:scale-95 transition-transform cursor-pointer"
+        >
+          {lang === 'fr' ? 'Entrer dans la partie' : 'الدخول إلى المباراة'}
+        </button>
+
+        <span className="relative z-10 text-[10px] font-black tracking-widest text-amber-300/80 uppercase mt-3 font-display">
+          PARCHISI TANJAWI
+        </span>
+      </div>
+    </div>
+  );
+};
+
+// =============================================================
+// SCREEN 7: PAUSE MENU MODAL
+// =============================================================
+interface PauseMenuModalProps {
+  isOpen: boolean;
+  onResume: () => void;
+  onQuit: () => void;
+  onOpenSettings: () => void;
+  onShareGame?: () => void;
+  onReport: () => void;
+  lang: 'darija' | 'msa' | 'fr';
+}
+
+export const PauseMenuModal: React.FC<PauseMenuModalProps> = ({
+  isOpen,
+  onResume,
+  onQuit,
+  onOpenSettings,
+  onShareGame,
+  onReport,
+  lang,
+}) => {
+  if (!isOpen) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-in fade-in duration-200">
+      <div className="relative w-full max-w-xs sm:max-w-sm bg-gradient-to-b from-[#270e42] via-[#1a072f] to-[#10031e] border-2 border-amber-400/80 rounded-3xl shadow-[0_20px_60px_rgba(0,0,0,0.95)] overflow-hidden p-6 flex flex-col items-center gap-3">
+        <MoroccanFrameCorner position="tl" />
+        <MoroccanFrameCorner position="tr" />
+        <MoroccanFrameCorner position="bl" />
+        <MoroccanFrameCorner position="br" />
+
+        <h3 className="text-xl font-black text-transparent bg-clip-text bg-gradient-to-b from-amber-100 via-amber-300 to-amber-500 font-display mb-2">
+          {lang === 'fr' ? 'Pause' : 'إيقاف مؤقت'}
+        </h3>
+
+        {/* 1. Reprendre */}
+        <button
+          type="button"
+          onClick={onResume}
+          className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-600 text-slate-950 font-black text-sm flex items-center justify-center gap-2 border border-yellow-200 shadow-md hover:scale-[1.02] active:scale-95 transition-all cursor-pointer"
+        >
+          <Play className="w-4 h-4 fill-slate-950" />
+          <span>{lang === 'fr' ? 'Reprendre' : 'متابعة اللعب'}</span>
+        </button>
+
+        {/* Share Game Link ("شارك اللعبة") */}
+        {onShareGame && (
+          <button
+            type="button"
+            onClick={() => {
+              onResume();
+              onShareGame();
+            }}
+            className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:brightness-110 text-white font-black text-sm flex items-center justify-center gap-2 border border-emerald-300/70 shadow-md hover:scale-[1.02] active:scale-95 transition-all cursor-pointer"
+          >
+            <Share2 className="w-4 h-4" />
+            <span>شارك اللعبة</span>
+          </button>
+        )}
+
+        {/* 2. Quitter la partie */}
+        <button
+          type="button"
+          onClick={onQuit}
+          className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-rose-700 via-red-600 to-rose-700 text-white font-black text-sm flex items-center justify-center gap-2 border border-rose-400/60 shadow-md hover:scale-[1.02] active:scale-95 transition-all cursor-pointer"
+        >
+          <LogOut className="w-4 h-4" />
+          <span>{lang === 'fr' ? 'Quitter la partie' : 'مغادرة المباراة'}</span>
+        </button>
+
+        {/* 3. Paramètres */}
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          className="w-full py-3 px-4 rounded-xl bg-[#2e104f] hover:bg-[#3a1563] text-amber-200 font-bold text-sm flex items-center justify-center gap-2 border border-amber-500/40 shadow cursor-pointer transition-colors"
+        >
+          <Crown className="w-4 h-4 text-amber-400" />
+          <span>{lang === 'fr' ? 'Paramètres' : 'إعدادات المباراة'}</span>
+        </button>
+
+        {/* 4. Signaler */}
+        <button
+          type="button"
+          onClick={onReport}
+          className="w-full py-3 px-4 rounded-xl bg-[#1e0833] hover:bg-[#280c42] text-amber-200/80 font-bold text-sm flex items-center justify-center gap-2 border border-amber-900/60 shadow cursor-pointer transition-colors"
+        >
+          <AlertTriangle className="w-4 h-4 text-amber-500" />
+          <span>{lang === 'fr' ? 'Signaler' : 'إبلاغ عن مشكلة'}</span>
+        </button>
+      </div>
+    </div>
+  );
+};
+
+// =============================================================
+// SCREEN 8: MATCH RESULT / VICTOIRE VIEW
+// =============================================================
+interface MatchResultViewProps {
+  isOpen: boolean;
+  winnerName: string;
+  winnerAvatar?: string;
+  placements: FinishingPlacement[];
+  isDraw?: boolean;
+  winReason?: 'goal' | 'time_expired' | 'time_expired_draw';
+  matchTimeResultBreakdown?: MatchTimeScoreBreakdown[];
+  onPlayAgain: () => void;
+  onReturnHome: () => void;
+  lang: 'darija' | 'msa' | 'fr';
+}
+
+export const MatchResultView: React.FC<MatchResultViewProps> = ({
+  isOpen,
+  winnerName,
+  winnerAvatar,
+  placements,
+  isDraw = false,
+  winReason,
+  matchTimeResultBreakdown,
+  onPlayAgain,
+  onReturnHome,
+  lang,
+}) => {
+  if (!isOpen) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/90 backdrop-blur-md animate-in fade-in duration-300">
+      <div className="relative w-full max-w-sm sm:max-w-md bg-gradient-to-b from-[#2a0e44] via-[#1a072d] to-[#0f031b] border-2 border-amber-400/80 rounded-3xl shadow-[0_25px_70px_rgba(0,0,0,0.95)] overflow-hidden flex flex-col items-center p-6 text-center max-h-[92vh] overflow-y-auto">
+        <MoroccanFrameCorner position="tl" />
+        <MoroccanFrameCorner position="tr" />
+        <MoroccanFrameCorner position="bl" />
+        <MoroccanFrameCorner position="br" />
+
+        {/* Crown & Fireworks Header */}
+        <div className="relative flex flex-col items-center">
+          <Crown className="w-12 h-12 text-amber-400 fill-amber-400 animate-bounce" />
+          <h2 className="text-2xl sm:text-3xl font-black text-transparent bg-clip-text bg-gradient-to-b from-[#fffbeb] via-[#fde047] to-[#d97706] font-display mt-1">
+            {isDraw
+              ? 'تعادل عادل! 🤝'
+              : lang === 'fr'
+              ? 'Victoire !'
+              : 'مبروك الفوز!'}
+          </h2>
+          <span className="text-xs text-amber-200/90 font-bold">
+            {isDraw
+              ? 'انتهى وقت اللعب بتعادل النقاط والتقدم'
+              : winReason === 'time_expired'
+              ? 'انتهى وقت اللعب — حسم الفوز بالنقاط والتقدم!'
+              : lang === 'fr'
+              ? 'Félicitations'
+              : 'تهانينا الحارة للبطل!'}
+          </span>
+        </div>
+
+        {/* Winner Avatar */}
+        <div className="relative my-4">
+          <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full border-4 border-amber-400 bg-slate-950 p-1 shadow-[0_0_30px_rgba(245,158,11,0.6)] flex items-center justify-center overflow-hidden text-4xl">
+            {isDraw ? (
+              <span>🤝</span>
+            ) : winnerAvatar?.startsWith('http') || winnerAvatar?.startsWith('data:') ? (
+              <img src={winnerAvatar} alt="Winner" className="w-full h-full object-cover" />
+            ) : (
+              <span>{winnerAvatar || '👑'}</span>
+            )}
+          </div>
+          <span className="text-sm font-black text-white mt-2 block font-display">
+            {isDraw ? 'تعادل بين اللاعبين' : winnerName}
+          </span>
+        </div>
+
+        {/* Time-Expiration Breakdown if applicable */}
+        {matchTimeResultBreakdown && matchTimeResultBreakdown.length > 0 && (
+          <div className="w-full flex flex-col gap-1.5 my-2 text-right" dir="rtl">
+            <span className="text-[11px] font-black text-amber-300 px-1">
+              تفاصيل نتيجة نهاية الوقت:
+            </span>
+            {matchTimeResultBreakdown.map((item, idx) => (
+              <div
+                key={item.playerId}
+                className="p-2.5 rounded-xl bg-[#1d082e] border border-amber-500/40 flex items-center justify-between text-xs"
+              >
+                <div className="flex items-center gap-2">
+                  <span className="w-5 h-5 rounded-md bg-amber-400 text-slate-950 font-black flex items-center justify-center">
+                    {isDraw ? '=' : idx + 1}
+                  </span>
+                  <span className="font-black text-white">{item.name}</span>
+                </div>
+                <div className="flex items-center gap-2 text-[10px] font-bold text-amber-200">
+                  <span>بيادق النهاية: {item.goalsCount}</span>
+                  <span>نقاط القتل: +{item.capturePoints}</span>
+                  <span>التقدم: {item.progressSteps}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Placements List */}
+        {(!matchTimeResultBreakdown || matchTimeResultBreakdown.length === 0) && (
+          <div className="w-full flex flex-col gap-2 my-3">
+            {placements.length > 0 ? (
+              placements.map((p, idx) => (
+                <div
+                  key={p.playerId || idx}
+                  className="p-2.5 rounded-xl bg-[#1d082e] border border-amber-500/40 flex items-center justify-between"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <span
+                      className={`w-6 h-6 rounded-md font-black text-xs flex items-center justify-center ${
+                        idx === 0
+                          ? 'bg-amber-400 text-slate-950'
+                          : idx === 1
+                          ? 'bg-slate-300 text-slate-950'
+                          : 'bg-amber-800 text-white'
+                      }`}
+                    >
+                      {idx + 1}
+                    </span>
+                    <span className="text-xs font-bold text-white">{p.name}</span>
+                  </div>
+                  <span className="text-[11px] font-black text-amber-300">
+                    {idx === 0 ? '🏆 1er' : idx === 1 ? '🥈 2e' : '🥉 3e'}
+                  </span>
+                </div>
+              ))
+            ) : (
+              <div className="p-2.5 rounded-xl bg-[#1d082e] border border-amber-500/40 flex items-center justify-between">
+                <span className="text-xs font-bold text-white">{winnerName}</span>
+                <span className="text-xs font-black text-amber-300">
+                  {isDraw ? '🤝 تعادل' : '🏆 1er'}
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Buttons */}
+        <div className="w-full flex flex-col gap-2.5 mt-3">
+          <button
+            type="button"
+            onClick={onPlayAgain}
+            className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-600 via-emerald-500 to-emerald-600 text-white font-black text-sm shadow-[0_4px_16px_rgba(16,185,129,0.4)] border border-emerald-300 hover:scale-[1.02] active:scale-95 transition-all cursor-pointer"
+          >
+            {lang === 'fr' ? 'Rejouer' : 'إعادة اللعب'}
+          </button>
+          <button
+            type="button"
+            onClick={onReturnHome}
+            className="w-full py-3 px-4 rounded-xl bg-[#2e104f] hover:bg-[#3a1563] text-amber-200 font-bold text-sm border border-amber-500/40 transition-colors cursor-pointer"
+          >
+            {lang === 'fr' ? 'Retour au menu' : 'العودة للقائمة الرئيسية'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// =============================================================
+// SCREEN 9: MON PROFIL / PROFILE MODAL
+// =============================================================
+interface ProfileViewModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  playerName: string;
+  playerAvatar: string;
+  playerCoins: number;
+  playerGems: number;
+  playerLevel: number;
+  playerXp: number;
+  onSaveProfile: (name: string, avatar: string) => void;
+  isFacebookConnected?: boolean;
+  facebookProfile?: { name: string; avatar: string; email?: string; id?: string } | null;
+  onLoginFacebook?: () => void;
+  onLogoutFacebook?: () => void;
+  lang: 'darija' | 'msa' | 'fr';
+}
+
+export const ProfileViewModal: React.FC<ProfileViewModalProps> = ({
+  isOpen,
+  onClose,
+  playerName,
+  playerAvatar,
+  playerCoins,
+  playerGems,
+  playerLevel,
+  playerXp,
+  onSaveProfile,
+  isFacebookConnected = false,
+  facebookProfile,
+  onLoginFacebook,
+  onLogoutFacebook,
+  lang,
+}) => {
+  const [editing, setEditing] = useState(false);
+  const [nameInput, setNameInput] = useState(playerName);
+  const [avatarInput, setAvatarInput] = useState(playerAvatar);
+
+  if (!isOpen) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md animate-in fade-in duration-200">
+      <div className="relative w-full max-w-sm sm:max-w-md bg-gradient-to-b from-[#240c3b] via-[#180629] to-[#0d0217] border-2 border-amber-400/80 rounded-3xl shadow-[0_20px_60px_rgba(0,0,0,0.95)] overflow-hidden flex flex-col max-h-[92vh]">
+        <MoroccanFrameCorner position="tl" />
+        <MoroccanFrameCorner position="tr" />
+        <MoroccanFrameCorner position="bl" />
+        <MoroccanFrameCorner position="br" />
+
+        {/* Header (Matching Image 9 Reference) */}
+        <div className="p-3.5 sm:p-4 border-b border-amber-500/40 bg-gradient-to-r from-[#1f0a33] via-[#310f4f] to-[#1f0a33] flex items-center justify-between">
+          <MoroccanBackButton onClick={onClose} />
+          <h3 className="text-base sm:text-lg font-black text-transparent bg-clip-text bg-gradient-to-b from-[#FFFBEB] via-[#FDE047] to-[#D97706] font-display">
+            {lang === 'fr' ? 'Mon profil' : 'ملفي الشخصي'}
+          </h3>
+          <div className="w-9 sm:w-10" />
+        </div>
+
+        {/* Content */}
+        <div className="p-5 flex flex-col items-center gap-4 overflow-y-auto">
+          {/* Avatar Crown Ring */}
+          <div className="relative">
+            <div className="w-24 h-24 rounded-full border-4 border-amber-400 bg-slate-950 p-1 shadow-[0_0_25px_rgba(245,158,11,0.5)] flex items-center justify-center overflow-hidden text-4xl">
+              {avatarInput?.startsWith('http') || avatarInput?.startsWith('data:') ? (
+                <img src={avatarInput} alt="Profile" className="w-full h-full object-cover rounded-full" />
+              ) : (
+                <span>{avatarInput || '👑'}</span>
+              )}
+            </div>
+            <span className="absolute -top-2 left-1/2 -translate-x-1/2">
+              <Crown className="w-6 h-6 text-amber-400 fill-amber-400" />
+            </span>
+          </div>
+
+          {/* Name & Level */}
+          <div className="text-center">
+            <h4 className="text-lg font-black text-white font-display">{nameInput}</h4>
+            <span className="text-xs font-bold text-amber-300">
+              {lang === 'fr' ? `Niveau ${playerLevel}` : `المستوى ${playerLevel}`}
+            </span>
+            <div className="w-48 h-2 rounded-full bg-slate-800 border border-amber-900/60 mt-1 overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-emerald-500 to-amber-400"
+                style={{ width: `${Math.min(100, (playerXp / 500) * 100)}%` }}
+              />
+            </div>
+            <span className="text-[10px] text-slate-400">{playerXp}/500 XP</span>
+          </div>
+
+          {/* Stats Row (Matching Image 9: Victoires 48, Défaites 12, Taux 80%) */}
+          <div className="w-full grid grid-cols-3 gap-2 py-3 px-2 rounded-2xl bg-[#1d082e] border border-amber-500/40 text-center shadow-inner">
+            <div>
+              <span className="text-base font-black text-emerald-400 block tabular-nums">48</span>
+              <span className="text-[10px] text-slate-300 font-bold">{lang === 'fr' ? 'Victoires' : 'انتصارات'}</span>
+            </div>
+            <div>
+              <span className="text-base font-black text-rose-400 block tabular-nums">12</span>
+              <span className="text-[10px] text-slate-300 font-bold">{lang === 'fr' ? 'Défaites' : 'هزائم'}</span>
+            </div>
+            <div>
+              <span className="text-base font-black text-amber-300 block tabular-nums">80%</span>
+              <span className="text-[10px] text-slate-300 font-bold">{lang === 'fr' ? 'Taux de vic.' : 'نسبة الفوز'}</span>
+            </div>
+          </div>
+
+          {/* 3 Resources Summary Cards (Matching Image 9: Pièces 12,500, Diamants 850, Étoiles 120) */}
+          <div className="w-full flex flex-col gap-2">
+            <div className="p-3 rounded-2xl bg-[#160524] border border-amber-500/40 flex items-center justify-between shadow-sm">
+              <div className="flex items-center gap-2.5">
+                <span className="text-xl">🪙</span>
+                <span className="text-xs font-bold text-slate-200">{lang === 'fr' ? 'Pièces' : 'قطع ذهبية'}</span>
+              </div>
+              <span className="font-mono font-black text-amber-300 text-sm">{playerCoins.toLocaleString()}</span>
+            </div>
+
+            <div className="p-3 rounded-2xl bg-[#160524] border border-amber-500/40 flex items-center justify-between shadow-sm">
+              <div className="flex items-center gap-2.5">
+                <span className="text-xl">💎</span>
+                <span className="text-xs font-bold text-slate-200">{lang === 'fr' ? 'Diamants' : 'جواهر'}</span>
+              </div>
+              <span className="font-mono font-black text-cyan-300 text-sm">{playerGems.toLocaleString()}</span>
+            </div>
+
+            <div className="p-3 rounded-2xl bg-[#160524] border border-amber-500/40 flex items-center justify-between shadow-sm">
+              <div className="flex items-center gap-2.5">
+                <span className="text-xl">⭐</span>
+                <span className="text-xs font-bold text-slate-200">{lang === 'fr' ? 'Étoiles' : 'نجوم'}</span>
+              </div>
+              <span className="font-mono font-black text-yellow-300 text-sm">120</span>
+            </div>
+          </div>
+
+          {/* Edit Form Toggle */}
+          {editing ? (
+            <div className="w-full flex flex-col gap-2 p-3 rounded-xl bg-[#1f0933] border border-amber-400/60">
+              <label className="text-[11px] font-bold text-amber-300">
+                {lang === 'fr' ? 'Nom du joueur' : 'اسم اللاعب'}
+              </label>
+              <input
+                type="text"
+                value={nameInput}
+                onChange={(e) => setNameInput(e.target.value)}
+                className="w-full py-1.5 px-3 rounded-lg bg-slate-900 border border-amber-500/60 text-white text-xs"
+              />
+              <div className="flex items-center gap-2 mt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSaveProfile(nameInput, avatarInput);
+                    setEditing(false);
+                    soundFX.playSafeSquareChime();
+                  }}
+                  className="flex-1 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs cursor-pointer"
+                >
+                  {lang === 'fr' ? 'Enregistrer' : 'حفظ'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditing(false)}
+                  className="py-1.5 px-3 rounded-lg bg-slate-800 text-slate-300 text-xs cursor-pointer"
+                >
+                  {lang === 'fr' ? 'Annuler' : 'إلغاء'}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setEditing(true)}
+              className="w-full py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-500 text-slate-950 font-black text-xs border border-amber-200 shadow hover:scale-[1.02] active:scale-95 transition-transform cursor-pointer"
+            >
+              {lang === 'fr' ? 'Modifier le profil' : 'تعديل الملف الشخصي'}
+            </button>
+          )}
+
+          {/* Facebook Connection Card */}
+          <div className="w-full pt-2 border-t border-amber-900/60 flex flex-col gap-2">
+            {isFacebookConnected ? (
+              <div className="w-full p-3 rounded-2xl bg-[#1877F2]/15 border border-[#1877F2]/50 flex items-center justify-between gap-3 shadow">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-full bg-[#1877F2] text-white font-black text-sm flex items-center justify-center shrink-0 shadow">
+                    f
+                  </div>
+                  <div className="flex flex-col min-w-0">
+                    <span className="text-xs font-black text-white truncate">
+                      {facebookProfile?.name || playerName}
+                    </span>
+                    <span className="text-[10px] text-emerald-400 font-bold">
+                      {lang === 'fr' ? 'Compte lié à Facebook' : 'حسابك مربوط بـ فيسبوك ✓'}
+                    </span>
+                  </div>
+                </div>
+                {onLogoutFacebook && (
+                  <button
+                    type="button"
+                    onClick={onLogoutFacebook}
+                    className="text-[11px] text-rose-300 hover:text-white underline cursor-pointer shrink-0 font-bold"
+                  >
+                    {lang === 'fr' ? 'Dissocier' : 'إلغاء الربط'}
+                  </button>
+                )}
+              </div>
+            ) : onLoginFacebook ? (
+              <button
+                type="button"
+                onClick={onLoginFacebook}
+                className="w-full py-2.5 px-3 rounded-2xl bg-gradient-to-r from-[#1877F2] to-[#166fe5] hover:brightness-110 text-white font-black text-xs flex items-center justify-center gap-2 transition-transform active:scale-98 cursor-pointer shadow-[0_4px_14px_rgba(24,119,242,0.4)] border border-blue-400/50"
+              >
+                <span className="w-5 h-5 rounded-full bg-white text-[#1877F2] text-xs font-black flex items-center justify-center shadow-sm">
+                  f
+                </span>
+                <span>{lang === 'fr' ? 'Se connecter avec Facebook' : 'ربط الحساب بـ فيسبوك'}</span>
+              </button>
+            ) : null}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// =============================================================
+// SCREEN 14: PARAMÈTRES / SETTINGS MODAL
+// =============================================================
+interface SettingsViewModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  lang: 'darija' | 'msa' | 'fr';
+  onToggleLang: () => void;
+  onLogout: () => void;
+}
+
+export const SettingsViewModal: React.FC<SettingsViewModalProps> = ({
+  isOpen,
+  onClose,
+  lang,
+  onToggleLang,
+  onLogout,
+}) => {
+  const [sound, setSound] = useState(true);
+  const [notifications, setNotifications] = useState(true);
+  const [vibration, setVibration] = useState(true);
+
+  if (!isOpen) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md animate-in fade-in duration-200">
+      <div className="relative w-full max-w-sm sm:max-w-md bg-gradient-to-b from-[#240c3b] via-[#180629] to-[#0d0217] border-2 border-amber-400/80 rounded-3xl shadow-[0_20px_60px_rgba(0,0,0,0.95)] overflow-hidden flex flex-col max-h-[92vh]">
+        <MoroccanFrameCorner position="tl" />
+        <MoroccanFrameCorner position="tr" />
+        <MoroccanFrameCorner position="bl" />
+        <MoroccanFrameCorner position="br" />
+
+        {/* Header (Matching Image 14 Reference) */}
+        <div className="p-3.5 sm:p-4 border-b border-amber-500/40 bg-gradient-to-r from-[#1f0a33] via-[#310f4f] to-[#1f0a33] flex items-center justify-between">
+          <MoroccanBackButton onClick={onClose} />
+          <h3 className="text-base sm:text-lg font-black text-transparent bg-clip-text bg-gradient-to-b from-[#FFFBEB] via-[#FDE047] to-[#D97706] font-display">
+            {lang === 'fr' ? 'Paramètres' : 'الإعدادات العامة'}
+          </h3>
+          <div className="w-9 sm:w-10" />
+        </div>
+
+        {/* Toggles List */}
+        <div className="p-5 flex flex-col gap-3 overflow-y-auto">
+          {/* Son */}
+          <div className="p-3 rounded-xl bg-[#1d082e] border border-amber-500/30 flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <Volume2 className="w-5 h-5 text-amber-400" />
+              <span className="text-xs sm:text-sm font-bold text-white">
+                {lang === 'fr' ? 'Son' : 'المؤثرات الصوتية'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSound(!sound)}
+              className={`w-12 h-6 rounded-full transition-colors p-0.5 flex items-center ${
+                sound ? 'bg-emerald-500 justify-end' : 'bg-slate-700 justify-start'
+              }`}
+            >
+              <span className="w-5 h-5 rounded-full bg-white shadow-sm" />
+            </button>
+          </div>
+
+          {/* Notifications */}
+          <div className="p-3 rounded-xl bg-[#1d082e] border border-amber-500/30 flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <Bell className="w-5 h-5 text-amber-400" />
+              <span className="text-xs sm:text-sm font-bold text-white">
+                {lang === 'fr' ? 'Notifications' : 'الإشعارات'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setNotifications(!notifications)}
+              className={`w-12 h-6 rounded-full transition-colors p-0.5 flex items-center ${
+                notifications ? 'bg-emerald-500 justify-end' : 'bg-slate-700 justify-start'
+              }`}
+            >
+              <span className="w-5 h-5 rounded-full bg-white shadow-sm" />
+            </button>
+          </div>
+
+          {/* Vibration */}
+          <div className="p-3 rounded-xl bg-[#1d082e] border border-amber-500/30 flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <Vibrate className="w-5 h-5 text-amber-400" />
+              <span className="text-xs sm:text-sm font-bold text-white">
+                {lang === 'fr' ? 'Vibration' : 'الاهتزاز'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setVibration(!vibration)}
+              className={`w-12 h-6 rounded-full transition-colors p-0.5 flex items-center ${
+                vibration ? 'bg-emerald-500 justify-end' : 'bg-slate-700 justify-start'
+              }`}
+            >
+              <span className="w-5 h-5 rounded-full bg-white shadow-sm" />
+            </button>
+          </div>
+
+          {/* Langue */}
+          <div
+            onClick={onToggleLang}
+            className="p-3 rounded-xl bg-[#1d082e] border border-amber-500/30 flex items-center justify-between cursor-pointer hover:border-amber-400 transition-colors"
+          >
+            <div className="flex items-center gap-2.5">
+              <Globe className="w-5 h-5 text-amber-400" />
+              <span className="text-xs sm:text-sm font-bold text-white">
+                {lang === 'fr' ? 'Langue' : 'اللغة'}
+              </span>
+            </div>
+            <div className="flex items-center gap-1 text-amber-300 font-bold text-xs">
+              <span>{lang === 'fr' ? 'Français' : lang === 'darija' ? 'الدارجة المغربية' : 'العربية الفصحى'}</span>
+              <ChevronRight className="w-4 h-4 rtl:rotate-180" />
+            </div>
+          </div>
+
+          {/* Legal / Support */}
+          <a
+            href="/terms"
+            className="p-3 rounded-xl bg-[#160524] border border-amber-900/40 flex items-center justify-between text-xs text-slate-300 hover:text-white"
+          >
+            <span className="flex items-center gap-2">
+              <HelpCircle className="w-4 h-4 text-amber-500" />
+              {lang === 'fr' ? 'Aide & Support' : 'المساعدة والدعم'}
+            </span>
+            <ChevronRight className="w-4 h-4 rtl:rotate-180" />
+          </a>
+
+          <a
+            href="/privacy-policy"
+            className="p-3 rounded-xl bg-[#160524] border border-amber-900/40 flex items-center justify-between text-xs text-slate-300 hover:text-white"
+          >
+            <span className="flex items-center gap-2">
+              <Info className="w-4 h-4 text-amber-500" />
+              {lang === 'fr' ? 'À propos' : 'حول اللعبة والخصوصية'}
+            </span>
+            <ChevronRight className="w-4 h-4 rtl:rotate-180" />
+          </a>
+
+          {/* Logout */}
+          <button
+            type="button"
+            onClick={onLogout}
+            className="w-full py-3 rounded-xl bg-gradient-to-r from-red-800 to-rose-700 hover:from-red-700 hover:to-rose-600 text-white font-black text-xs flex items-center justify-center gap-2 border border-rose-400 shadow cursor-pointer mt-2"
+          >
+            <LogOut className="w-4 h-4" />
+            <span>{lang === 'fr' ? 'Se déconnecter' : 'تسجيل الخروج'}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// =============================================================
+// SCREEN 10: BOUTIQUE / SHOP MODAL
+// =============================================================
+interface ShopViewModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  playerCoins: number;
+  playerGems: number;
+  onClaimGems: (amount: number) => void;
+  lang: 'darija' | 'msa' | 'fr';
+}
+
+export const ShopViewModal: React.FC<ShopViewModalProps> = ({
+  isOpen,
+  onClose,
+  playerCoins,
+  playerGems,
+  onClaimGems,
+  lang,
+}) => {
+  const [activeTab, setActiveTab] = useState<'diamonds' | 'coins' | 'packs'>('diamonds');
+
+  if (!isOpen) return null;
+
+  const gemPacks = [
+    { gems: 50, coinsBonus: 1000, price: '2,99 €', popular: false },
+    { gems: 120, coinsBonus: 2000, price: '5,99 €', popular: true },
+    { gems: 250, coinsBonus: 4000, price: '9,99 €', popular: false },
+    { gems: 600, coinsBonus: 10000, price: '19,99 €', popular: false },
+    { gems: 1250, coinsBonus: 20000, price: '34,99 €', popular: false },
+    { gems: 2800, coinsBonus: 50000, price: '69,99 €', popular: false },
+  ];
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md animate-in fade-in duration-200">
+      <div className="relative w-full max-w-sm sm:max-w-md bg-gradient-to-b from-[#240c3b] via-[#180629] to-[#0d0217] border-2 border-amber-400/80 rounded-3xl shadow-[0_20px_60px_rgba(0,0,0,0.95)] overflow-hidden flex flex-col max-h-[92vh]">
+        <MoroccanFrameCorner position="tl" />
+        <MoroccanFrameCorner position="tr" />
+        <MoroccanFrameCorner position="bl" />
+        <MoroccanFrameCorner position="br" />
+
+        {/* Header (Matching Image 10 Reference) */}
+        <div className="p-3.5 sm:p-4 border-b border-amber-500/40 bg-gradient-to-r from-[#1f0a33] via-[#310f4f] to-[#1f0a33] flex items-center justify-between">
+          <MoroccanBackButton onClick={onClose} />
+          <h3 className="text-base sm:text-lg font-black text-transparent bg-clip-text bg-gradient-to-b from-[#FFFBEB] via-[#FDE047] to-[#D97706] font-display">
+            {lang === 'fr' ? 'Boutique' : 'متجر الجواهر والعملات'}
+          </h3>
+          <div className="w-9 sm:w-10" />
+        </div>
+
+        {/* 3 Tabs */}
+        <div className="grid grid-cols-3 gap-1 p-2 bg-[#170526] border-b border-amber-900/60">
+          <button
+            type="button"
+            onClick={() => setActiveTab('coins')}
+            className={`py-1.5 rounded-lg text-xs font-black transition-colors ${
+              activeTab === 'coins' ? 'bg-amber-500 text-slate-950 shadow' : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            {lang === 'fr' ? 'Pièces' : 'القطع الذهبية'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('diamonds')}
+            className={`py-1.5 rounded-lg text-xs font-black transition-colors ${
+              activeTab === 'diamonds' ? 'bg-amber-500 text-slate-950 shadow' : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            {lang === 'fr' ? 'Diamants' : 'الجواهر'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('packs')}
+            className={`py-1.5 rounded-lg text-xs font-black transition-colors ${
+              activeTab === 'packs' ? 'bg-amber-500 text-slate-950 shadow' : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            {lang === 'fr' ? 'Packs' : 'الباقات'}
+          </button>
+        </div>
+
+        {/* Items Grid */}
+        <div className="p-4 overflow-y-auto flex flex-col gap-4">
+          <div className="grid grid-cols-3 gap-2.5">
+            {gemPacks.map((pack) => (
+              <div
+                key={pack.gems}
+                className="relative rounded-2xl p-2 bg-gradient-to-b from-[#2b1049] via-[#1c0831] to-[#120321] border border-amber-400/60 flex flex-col items-center justify-between text-center shadow-md hover:border-amber-300 transition-all group"
+              >
+                {pack.popular && (
+                  <span className="absolute -top-2 left-1/2 -translate-x-1/2 text-[8px] font-black bg-rose-600 text-white px-2 py-0.2 rounded-full border border-white">
+                    POPULAIRE
+                  </span>
+                )}
+                <span className="text-2xl mt-1 group-hover:scale-110 transition-transform">💎</span>
+                <span className="text-sm font-black text-cyan-300 mt-0.5">{pack.gems}</span>
+                <span className="text-[9px] text-amber-300/80 font-bold">+{pack.coinsBonus} 🪙</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFX.playCoinReward();
+                    onClaimGems(pack.gems);
+                  }}
+                  className="w-full py-1 mt-2 rounded-lg bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-400 hover:to-yellow-400 text-slate-950 font-black text-[10px] shadow cursor-pointer active:scale-95"
+                >
+                  {pack.price}
+                </button>
+              </div>
+            ))}
+          </div>
+
+          {/* Special Offer Chest Banner */}
+          <div className="relative rounded-2xl p-3 bg-gradient-to-r from-amber-950/80 via-[#2f104d] to-amber-950/80 border-2 border-amber-400/80 shadow-lg flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <span className="text-3xl">🧰</span>
+              <div>
+                <span className="text-xs font-black text-amber-300 block">
+                  {lang === 'fr' ? 'Offre spéciale' : 'عرض خاص محدود'}
+                </span>
+                <span className="text-[10px] text-emerald-400 font-bold">+100% Bonus</span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                soundFX.playGoalFanfare();
+                onClaimGems(5000);
+              }}
+              className="py-1.5 px-3 rounded-xl bg-gradient-to-r from-emerald-600 to-emerald-500 text-white font-black text-xs shadow hover:scale-105 active:scale-95 transition-transform cursor-pointer"
+            >
+              x2 Pack
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// =============================================================
+// SCREEN 11: AMIS / FRIENDS MODAL
+// =============================================================
+interface FriendsViewModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  onInviteFriend: (friendName: string) => void;
+  isFacebookConnected?: boolean;
+  facebookProfile?: { name: string; avatar: string; email?: string; id?: string } | null;
+  onLoginFacebook?: () => void;
+  onLogoutFacebook?: () => void;
+  roomCode?: string;
+  lang: 'darija' | 'msa' | 'fr';
+}
+
+export const FriendsViewModal: React.FC<FriendsViewModalProps> = ({
+  isOpen,
+  onClose,
+  onInviteFriend,
+  isFacebookConnected = false,
+  facebookProfile,
+  onLoginFacebook,
+  onLogoutFacebook,
+  roomCode,
+  lang,
+}) => {
+  const [tab, setTab] = useState<'online' | 'all'>('online');
+
+  if (!isOpen) return null;
+
+  const friends = [
+    { name: 'Adil', status: 'En ligne', online: true, avatar: '👑' },
+    { name: 'Yassine', status: 'En ligne', online: true, avatar: '⚡' },
+    { name: 'Omar', status: 'En ligne', online: true, avatar: '🔥' },
+    { name: 'Karim', status: 'En jeu', online: true, avatar: '🎲', inGame: true },
+    { name: 'Amine', status: 'Hors ligne', online: false, avatar: '⭐' },
+  ];
+
+  const displayed = tab === 'online' ? friends.filter((f) => f.online) : friends;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md animate-in fade-in duration-200">
+      <div className="relative w-full max-w-sm sm:max-w-md bg-gradient-to-b from-[#240c3b] via-[#180629] to-[#0d0217] border-2 border-amber-400/80 rounded-3xl shadow-[0_20px_60px_rgba(0,0,0,0.95)] overflow-hidden flex flex-col max-h-[92vh]">
+        <MoroccanFrameCorner position="tl" />
+        <MoroccanFrameCorner position="tr" />
+        <MoroccanFrameCorner position="bl" />
+        <MoroccanFrameCorner position="br" />
+
+        {/* Header (Matching Image 11 Reference) */}
+        <div className="p-3.5 sm:p-4 border-b border-amber-500/40 bg-gradient-to-r from-[#1f0a33] via-[#310f4f] to-[#1f0a33] flex items-center justify-between">
+          <MoroccanBackButton onClick={onClose} />
+          <h3 className="text-base sm:text-lg font-black text-transparent bg-clip-text bg-gradient-to-b from-[#FFFBEB] via-[#FDE047] to-[#D97706] font-display">
+            {lang === 'fr' ? 'Amis' : 'قائمة الأصدقاء'}
+          </h3>
+          <div className="w-9 sm:w-10" />
+        </div>
+
+        {/* 2 Tabs */}
+        <div className="grid grid-cols-2 gap-1 p-2 bg-[#170526] border-b border-amber-900/60">
+          <button
+            type="button"
+            onClick={() => setTab('online')}
+            className={`py-1.5 rounded-lg text-xs font-black transition-colors ${
+              tab === 'online' ? 'bg-amber-500 text-slate-950 shadow' : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            {lang === 'fr' ? 'En ligne (4)' : 'المتصلون الآن (4)'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('all')}
+            className={`py-1.5 rounded-lg text-xs font-black transition-colors ${
+              tab === 'all' ? 'bg-amber-500 text-slate-950 shadow' : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            {lang === 'fr' ? 'Tous (24)' : 'الكل (24)'}
+          </button>
+        </div>
+
+        {/* List */}
+        <div className="p-4 flex flex-col gap-2.5 overflow-y-auto">
+          {displayed.map((f) => (
+            <div
+              key={f.name}
+              className="p-3 rounded-xl bg-[#1d082e] border border-amber-500/40 flex items-center justify-between"
+            >
+              <div className="flex items-center gap-3">
+                <div className="relative w-10 h-10 rounded-full border border-amber-400 bg-slate-950 flex items-center justify-center text-lg shadow">
+                  <span>{f.avatar}</span>
+                  {f.online && (
+                    <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 border border-slate-950" />
+                  )}
+                </div>
+                <div>
+                  <span className="text-xs sm:text-sm font-extrabold text-white block">{f.name}</span>
+                  <span
+                    className={`text-[10px] font-bold ${
+                      f.inGame ? 'text-amber-400' : f.online ? 'text-emerald-400' : 'text-slate-500'
+                    }`}
+                  >
+                    {f.status}
+                  </span>
+                </div>
+              </div>
+
+              {f.inGame ? (
+                <button
+                  type="button"
+                  onClick={() => soundFX.playSafeSquareChime()}
+                  className="py-1 px-3 rounded-lg bg-purple-700 hover:bg-purple-600 text-white font-black text-xs border border-purple-400 cursor-pointer"
+                >
+                  {lang === 'fr' ? 'Regarder' : 'مشاهدة'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFX.playSafeSquareChime();
+                    onInviteFriend(f.name);
+                  }}
+                  className="py-1 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs border border-emerald-400 shadow cursor-pointer active:scale-95"
+                >
+                  {lang === 'fr' ? 'Inviter' : 'دعوة'}
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+
+        {/* Facebook Social Bar */}
+        <div className="p-3 border-t border-amber-900/60 bg-[#160524] flex items-center justify-between gap-3">
+          {isFacebookConnected ? (
+            <div className="flex items-center justify-between w-full">
+              <div className="flex items-center gap-2">
+                <span className="w-6 h-6 rounded-full bg-[#1877F2] text-white text-xs font-black flex items-center justify-center">
+                  f
+                </span>
+                <span className="text-xs font-bold text-white">
+                  {facebookProfile?.name || 'Facebook'}
+                </span>
+              </div>
+              <a
+                href={`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(
+                  buildShareableGameUrl(roomCode)
+                )}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="py-1 px-3 rounded-xl bg-[#1877F2] hover:bg-[#166fe5] text-white font-bold text-xs flex items-center gap-1.5 shadow no-underline"
+              >
+                <span>{lang === 'fr' ? 'Partager' : 'دعوة عبر فيسبوك'}</span>
+              </a>
+            </div>
+          ) : onLoginFacebook ? (
+            <div className="flex items-center justify-between w-full">
+              <div className="flex items-center gap-2 text-xs text-slate-300 font-bold">
+                <span className="w-6 h-6 rounded-full bg-[#1877F2] text-white text-xs font-black flex items-center justify-center">
+                  f
+                </span>
+                <span>{lang === 'fr' ? 'Jouez avec vos amis Facebook' : 'العب مع أصدقائك في فيسبوك'}</span>
+              </div>
+              <button
+                type="button"
+                onClick={onLoginFacebook}
+                className="py-1 px-3 rounded-xl bg-[#1877F2] hover:bg-[#166fe5] text-white font-black text-xs shadow active:scale-95 transition-transform"
+              >
+                {lang === 'fr' ? 'Connexion' : 'ربط فيسبوك'}
+              </button>
+            </div>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// =============================================================
+// SCREEN 12: ÉVÉNEMENTS / EVENTS MODAL
+// =============================================================
+interface EventsViewModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  onClaimReward: (type: 'coins' | 'gems', amt: number) => void;
+  lang: 'darija' | 'msa' | 'fr';
+}
+
+export const EventsViewModal: React.FC<EventsViewModalProps> = ({
+  isOpen,
+  onClose,
+  onClaimReward,
+  lang,
+}) => {
+  const [dailyClaimed, setDailyClaimed] = useState(false);
+
+  if (!isOpen) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md animate-in fade-in duration-200">
+      <div className="relative w-full max-w-sm sm:max-w-md bg-gradient-to-b from-[#240c3b] via-[#180629] to-[#0d0217] border-2 border-amber-400/80 rounded-3xl shadow-[0_20px_60px_rgba(0,0,0,0.95)] overflow-hidden flex flex-col max-h-[92vh]">
+        <MoroccanFrameCorner position="tl" />
+        <MoroccanFrameCorner position="tr" />
+        <MoroccanFrameCorner position="bl" />
+        <MoroccanFrameCorner position="br" />
+
+        {/* Header (Matching Image 12 Reference) */}
+        <div className="p-3.5 sm:p-4 border-b border-amber-500/40 bg-gradient-to-r from-[#1f0a33] via-[#310f4f] to-[#1f0a33] flex items-center justify-between">
+          <MoroccanBackButton onClick={onClose} />
+          <h3 className="text-base sm:text-lg font-black text-transparent bg-clip-text bg-gradient-to-b from-[#FFFBEB] via-[#FDE047] to-[#D97706] font-display">
+            {lang === 'fr' ? 'Événements' : 'المهام والفعاليات'}
+          </h3>
+          <div className="w-9 sm:w-10" />
+        </div>
+
+        {/* Quests Container */}
+        <div className="p-4 flex flex-col gap-3 overflow-y-auto">
+          {/* Featured Weekly Tournament Banner */}
+          <div className="p-3.5 rounded-2xl bg-gradient-to-r from-[#43146e] via-[#2f0e4f] to-[#43146e] border-2 border-amber-400/70 shadow-lg flex items-center gap-3">
+            <div className="w-12 h-12 rounded-xl bg-amber-500/20 border border-amber-400 flex items-center justify-center text-amber-300 text-2xl">
+              🏆
+            </div>
+            <div>
+              <span className="text-sm font-black text-white block">
+                {lang === 'fr' ? 'Tournoi Hebdomadaire' : 'البطولة الأسبوعية لطنجة'}
+              </span>
+              <span className="text-xs text-amber-300 font-bold">
+                {lang === 'fr' ? 'Termine dans : 3d 5h' : 'ينتهي بعد: 3 أيام و 5 ساعات'}
+              </span>
+            </div>
+          </div>
+
+          {/* Quest 1: Mission quotidienne */}
+          <div className="p-3 rounded-xl bg-[#1d082e] border border-amber-500/40 flex items-center justify-between">
+            <div>
+              <span className="text-xs font-bold text-white block">
+                {lang === 'fr' ? 'Mission quotidienne' : 'المهمة اليومية'}
+              </span>
+              <span className="text-[10px] text-amber-300 font-bold">
+                {lang === 'fr' ? 'Récompense : 500' : 'المكافأة: 500 قطعة ذهبية'}
+              </span>
+            </div>
+            <span className="text-xs font-mono font-bold text-slate-400">0/3</span>
+          </div>
+
+          {/* Quest 2: Connexion quotidienne */}
+          <div className="p-3 rounded-xl bg-[#1d082e] border border-amber-500/40 flex items-center justify-between">
+            <div>
+              <span className="text-xs font-bold text-white block">
+                {lang === 'fr' ? 'Connexion quotidienne' : 'تسجيل الدخول اليومي'}
+              </span>
+              <span className="text-[10px] text-emerald-400 font-bold">
+                {lang === 'fr' ? 'Récompense : 4 200' : 'المكافأة: 4,200 قطعة ذهبية'}
+              </span>
+            </div>
+            {dailyClaimed ? (
+              <span className="text-xs font-black text-emerald-400 flex items-center gap-1">
+                <Check className="w-4 h-4" />
+                {lang === 'fr' ? 'Récupéré' : 'تم الاستلام'}
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  soundFX.playCoinReward();
+                  setDailyClaimed(true);
+                  onClaimReward('coins', 4200);
+                }}
+                className="py-1 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs shadow cursor-pointer active:scale-95"
+              >
+                {lang === 'fr' ? 'Réclamer' : 'استلام'}
+              </button>
+            )}
+          </div>
+
+          {/* Quest 3: Gagne 5 parties */}
+          <div className="p-3 rounded-xl bg-[#1d082e] border border-amber-500/40 flex items-center justify-between">
+            <div>
+              <span className="text-xs font-bold text-white block">
+                {lang === 'fr' ? 'Gagne 5 parties' : 'اربح 5 مباريات'}
+              </span>
+              <span className="text-[10px] text-cyan-300 font-bold">
+                {lang === 'fr' ? 'Récompense : 1 000 💎' : 'المكافأة: 1,000 جوهرة'}
+              </span>
+            </div>
+            <span className="text-xs font-mono font-bold text-slate-400">2/5</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// =============================================================
+// SCREEN 13: CLUBS MODAL
+// =============================================================
+interface ClubsViewModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  lang: 'darija' | 'msa' | 'fr';
+}
+
+export const ClubsViewModal: React.FC<ClubsViewModalProps> = ({ isOpen, onClose, lang }) => {
+  if (!isOpen) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md animate-in fade-in duration-200">
+      <div className="relative w-full max-w-sm sm:max-w-md bg-gradient-to-b from-[#240c3b] via-[#180629] to-[#0d0217] border-2 border-amber-400/80 rounded-3xl shadow-[0_20px_60px_rgba(0,0,0,0.95)] overflow-hidden flex flex-col max-h-[92vh]">
+        <MoroccanFrameCorner position="tl" />
+        <MoroccanFrameCorner position="tr" />
+        <MoroccanFrameCorner position="bl" />
+        <MoroccanFrameCorner position="br" />
+
+        {/* Header (Matching Image 13 Reference) */}
+        <div className="p-3.5 sm:p-4 border-b border-amber-500/40 bg-gradient-to-r from-[#1f0a33] via-[#310f4f] to-[#1f0a33] flex items-center justify-between">
+          <MoroccanBackButton onClick={onClose} />
+          <h3 className="text-base sm:text-lg font-black text-transparent bg-clip-text bg-gradient-to-b from-[#FFFBEB] via-[#FDE047] to-[#D97706] font-display">
+            {lang === 'fr' ? 'Clubs' : 'أندية البرشي'}
+          </h3>
+          <div className="w-9 sm:w-10" />
+        </div>
+
+        {/* Content */}
+        <div className="p-5 flex flex-col items-center gap-4 overflow-y-auto">
+          {/* Club Shield Card */}
+          <div className="w-full p-4 rounded-2xl bg-gradient-to-r from-[#39125e] via-[#240a3d] to-[#39125e] border-2 border-amber-400/80 shadow-lg flex items-center gap-4">
+            <div className="w-14 h-14 rounded-2xl bg-amber-500/20 border-2 border-amber-400 flex items-center justify-center text-3xl">
+              🛡️
+            </div>
+            <div>
+              <h4 className="text-base font-black text-white font-display">Tanjawi Power</h4>
+              <span className="text-xs text-amber-300 font-bold">
+                {lang === 'fr' ? 'Membres : 48/50' : 'الأعضاء: 48 / 50'}
+              </span>
+            </div>
+          </div>
+
+          {/* Quick Actions Grid */}
+          <div className="w-full grid grid-cols-4 gap-2">
+            <button
+              type="button"
+              onClick={() => soundFX.playSafeSquareChime()}
+              className="py-2.5 rounded-xl bg-[#1d082e] border border-amber-500/40 text-amber-300 text-xs font-bold flex flex-col items-center justify-center gap-1 cursor-pointer"
+            >
+              <MessageSquare className="w-4 h-4" />
+              <span>Chat</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => soundFX.playSafeSquareChime()}
+              className="py-2.5 rounded-xl bg-[#1d082e] border border-amber-500/40 text-amber-300 text-xs font-bold flex flex-col items-center justify-center gap-1 cursor-pointer"
+            >
+              <Users className="w-4 h-4" />
+              <span>Membres</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => soundFX.playSafeSquareChime()}
+              className="py-2.5 rounded-xl bg-[#1d082e] border border-amber-500/40 text-amber-300 text-xs font-bold flex flex-col items-center justify-center gap-1 cursor-pointer"
+            >
+              <Trophy className="w-4 h-4" />
+              <span>Rank</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => soundFX.playSafeSquareChime()}
+              className="py-2.5 rounded-xl bg-[#1d082e] border border-amber-500/40 text-amber-300 text-xs font-bold flex flex-col items-center justify-center gap-1 cursor-pointer"
+            >
+              <Crown className="w-4 h-4" />
+              <span>Infos</span>
+            </button>
+          </div>
+
+          {/* Join Club Button */}
+          <button
+            type="button"
+            onClick={() => {
+              soundFX.playGoalFanfare();
+              onClose();
+            }}
+            className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-400 hover:to-yellow-400 text-slate-950 font-black text-sm border border-yellow-200 shadow-md cursor-pointer active:scale-95 transition-all mt-3"
+          >
+            {lang === 'fr' ? 'Rejoindre un club' : 'الانضمام إلى النادي'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// =============================================================
+// SCREEN 15: CHAT & VOICE CHAT MODAL
+// =============================================================
+interface ChatAndVoiceModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  messages: Array<{ id: string; senderName: string; text: string; time?: string }>;
+  onSendMessage: (text: string) => void;
+  isVoiceActive: boolean;
+  onToggleVoice: () => void;
+  voiceController?: RoomVoiceChatController;
+  players?: any[];
+  myPlayerId?: string;
+  lang: 'darija' | 'msa' | 'fr';
+}
+
+export const ChatAndVoiceModal: React.FC<ChatAndVoiceModalProps> = ({
+  isOpen,
+  onClose,
+  messages,
+  onSendMessage,
+  isVoiceActive,
+  onToggleVoice,
+  voiceController,
+  players = [],
+  myPlayerId = '',
+  lang,
+}) => {
+  const [inputText, setInputText] = useState('');
+
+  if (!isOpen) return null;
+
+  const quickChips = [
+    lang === 'fr' ? 'Bonne chance !' : 'حظ سعيد للجميع!',
+    lang === 'fr' ? 'On y va !' : 'يالله دير نوبتك!',
+    lang === 'fr' ? 'Le 6 va tomber !' : 'الستة غاتطيح دابا!',
+  ];
+
+  const emojis = ['😂', '😎', '😡', '🔥', '👑', '🎯', '🎲', '👏'];
+
+  const handleSend = () => {
+    if (!inputText.trim()) return;
+    onSendMessage(inputText.trim());
+    setInputText('');
+    soundFX.playSafeSquareChime();
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md animate-in fade-in duration-200">
+      <div className="relative w-full max-w-sm sm:max-w-md bg-gradient-to-b from-[#240c3b] via-[#180629] to-[#0d0217] border-2 border-amber-400/80 rounded-3xl shadow-[0_20px_60px_rgba(0,0,0,0.95)] overflow-hidden flex flex-col max-h-[92vh]">
+        <MoroccanFrameCorner position="tl" />
+        <MoroccanFrameCorner position="tr" />
+        <MoroccanFrameCorner position="bl" />
+        <MoroccanFrameCorner position="br" />
+
+        {/* Header (Matching Image 15 Reference) */}
+        <div className="p-3.5 sm:p-4 border-b border-amber-500/40 bg-gradient-to-r from-[#1f0a33] via-[#310f4f] to-[#1f0a33] flex items-center justify-between">
+          <MoroccanBackButton onClick={onClose} />
+          <h3 className="text-base sm:text-lg font-black text-transparent bg-clip-text bg-gradient-to-b from-[#FFFBEB] via-[#FDE047] to-[#D97706] font-display">
+            {lang === 'fr' ? 'Chat de la partie' : 'دردشة المباراة والهضرة'}
+          </h3>
+          <div className="w-9 sm:w-10" />
+        </div>
+
+        {/* Messages Feed */}
+        <div className="p-4 flex-1 overflow-y-auto flex flex-col gap-2.5 min-h-[180px] max-h-[260px]">
+          {messages.length > 0 ? (
+            messages.map((m) => (
+              <div
+                key={m.id}
+                className="p-2.5 rounded-xl bg-[#1d082e] border border-amber-500/30 flex flex-col gap-0.5"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-black text-amber-300">{m.senderName}</span>
+                  {m.time && <span className="text-[9px] text-slate-400">{m.time}</span>}
+                </div>
+                <span className="text-xs text-white">{m.text}</span>
+              </div>
+            ))
+          ) : (
+            <div className="text-center text-xs text-amber-200/60 my-auto">
+              {lang === 'fr' ? 'Pas encore de messages. Écris le premier !' : 'لا توجد رسائل بعد. ابدأ الدردشة مع اللاعبين!'}
+            </div>
+          )}
+        </div>
+
+        {/* Quick Chips & Emojis */}
+        <div className="px-4 py-2 border-t border-amber-900/50 flex flex-col gap-2 bg-[#170526]">
+          {/* Quick chips */}
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+            {quickChips.map((chip) => (
+              <button
+                key={chip}
+                type="button"
+                onClick={() => {
+                  onSendMessage(chip);
+                  soundFX.playSafeSquareChime();
+                }}
+                className="py-1 px-2.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 text-[10px] font-bold shrink-0 cursor-pointer"
+              >
+                {chip}
+              </button>
+            ))}
+          </div>
+
+          {/* Emojis bar */}
+          <div className="flex items-center justify-between gap-1">
+            {emojis.map((em) => (
+              <button
+                key={em}
+                type="button"
+                onClick={() => {
+                  onSendMessage(em);
+                  soundFX.playSafeSquareChime();
+                }}
+                className="w-7 h-7 rounded-lg hover:bg-amber-400/20 text-base flex items-center justify-center cursor-pointer transition-transform hover:scale-125"
+              >
+                {em}
+              </button>
+            ))}
+          </div>
+
+          {/* Text Input Row */}
+          <div className="flex items-center gap-2 mt-1">
+            <input
+              type="text"
+              value={inputText}
+              onChange={(e) => setInputText(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && handleSend()}
+              placeholder={lang === 'fr' ? 'Écrire un message...' : 'اكتب رسالة...'}
+              className="flex-1 py-2 px-3 rounded-xl bg-slate-900 border border-amber-500/50 text-white text-xs placeholder:text-slate-500 focus:outline-none focus:border-amber-400"
+            />
+            <button
+              type="button"
+              onClick={handleSend}
+              className="w-9 h-9 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-500 text-slate-950 flex items-center justify-center cursor-pointer hover:scale-105 active:scale-95 transition-transform"
+            >
+              <Send className="w-4 h-4 rtl:rotate-180" />
+            </button>
+          </div>
+        </div>
+
+        {/* Bottom Direct Voice Chat Bar */}
+        <div className="p-3 border-t border-amber-500/40 bg-gradient-to-b from-[#200a36] to-[#120321] flex items-center justify-center">
+          {voiceController ? (
+            <VoiceChatBar
+              controller={voiceController}
+              players={players}
+              playerId={myPlayerId}
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                soundFX.playSafeSquareChime();
+                onToggleVoice();
+              }}
+              className={`w-full py-2.5 px-4 rounded-xl flex items-center justify-center gap-2 border font-black text-xs transition-all cursor-pointer ${
+                isVoiceActive
+                  ? 'bg-gradient-to-r from-emerald-600 to-teal-500 text-white border-emerald-300 shadow-[0_0_15px_rgba(16,185,129,0.5)] animate-pulse'
+                  : 'bg-gradient-to-r from-blue-700 to-indigo-600 text-white border-blue-400 shadow-[0_0_15px_rgba(59,130,246,0.3)]'
+              }`}
+            >
+              {isVoiceActive ? <Mic className="w-4 h-4 animate-bounce" /> : <Mic className="w-4 h-4" />}
+              <span>{isVoiceActive ? 'متصل بالصوت المباشر' : 'دخل للهضرة'}</span>
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
